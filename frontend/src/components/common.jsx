@@ -32,3 +32,17 @@ export function useElapsed(active) {
   }, [active])
   return sec
 }
+
+// 상품 이미지는 Git 에 포함되지 않아(공유 드라이브 배포) 없을 수 있다. 실패하면 대체 표시를 보여준다.
+export function SafeImg({ src, alt, className = '', label }) {
+  const [failed, setFailed] = useState(false)
+  useEffect(() => setFailed(false), [src])
+  if (failed || !src) {
+    return (
+      <div role="img" aria-label={alt} className={`grid place-items-center bg-soft p-2 text-center text-[10px] leading-tight text-muted ${className}`}>
+        {label || '이미지 없음'}
+      </div>
+    )
+  }
+  return <img src={src} alt={alt} className={className} loading="lazy" onError={() => setFailed(true)} />
+}

@@ -1,11 +1,11 @@
 ﻿import { CATEGORY_OPTIONS, COLOR_OPTIONS, FIT_OPTIONS, OCCASION_OPTIONS, STYLE_OPTIONS, labelOf } from '../constants'
-import { ErrorBox, MockBadge } from './common'
+import { ErrorBox, MockBadge, SafeImg } from './common'
 
 function Card({ item, selected, disabled, onApply }) {
   return (
     <li className="rise flex flex-col overflow-hidden rounded-2xl border border-line bg-white transition hover:-translate-y-0.5 hover:shadow-lg">
       <div className="relative aspect-[4/5] bg-soft">
-        <img src={item.image_url} alt={item.name} className="h-full w-full object-cover" loading="lazy" />
+        <SafeImg src={item.image_url} alt={item.name} label={item.name} className="h-full w-full object-cover" />
         <span className="absolute left-3 top-3 grid h-8 min-w-8 place-items-center rounded-full bg-ink px-2 text-sm font-bold text-white">{item.rank}</span>
         <span className="absolute right-3 top-3 badge bg-white/95 text-accent-dark shadow-sm">{Math.round(item.match_score)}점</span>
       </div>

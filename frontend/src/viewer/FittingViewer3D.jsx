@@ -5,11 +5,12 @@
 //   garmentUrl : string  tshirt.glb URL (body 와 같은 원점에서 정렬됨)
 //
 // 의류만 바뀌면 garmentUrl 만 변경되어 body.glb 는 다시 로드되지 않는다. (Req 4.6)
-import { Component, Suspense, useRef } from 'react'
+import { Component, Suspense, useRef, useState } from 'react'
 import { Canvas } from '@react-three/fiber'
 import { ContactShadows, Environment, OrbitControls, useGLTF } from '@react-three/drei'
 
-const HOME = { position: [0, 1.15, 3.6], target: [0, 0.88, 0] }
+// 카메라 기본값은 M4 참조 구현(integration/viewer/fitting-viewer.js)과 동일하다.
+const HOME = { position: [0, 1.0, 4.2], target: [0, 0.9, 0] }
 
 function Model({ url }) {
   const { scene } = useGLTF(url)
@@ -42,6 +43,7 @@ class LoadBoundary extends Component {
 
 export default function FittingViewer3D({ bodyUrl, garmentUrl, onRetry }) {
   const controls = useRef()
+  const [showGarment, setShowGarment] = useState(true)
   const resetView = () => {
     const c = controls.current
     if (!c) return
@@ -59,14 +61,14 @@ export default function FittingViewer3D({ bodyUrl, garmentUrl, onRetry }) {
           <Suspense fallback={null}>
             <Environment preset="city" />
             <Model url={bodyUrl} />
-            <Model url={garmentUrl} />
+            {showGarment && <Model url={garmentUrl} />}
             <ContactShadows position={[0, 0, 0]} opacity={0.35} blur={2.4} scale={4} />
           </Suspense>
           <OrbitControls
             ref={controls}
             target={HOME.target}
             enablePan={false}
-            minDistance={1.6}
+            minDistance={0.8}
             maxDistance={6}
             maxPolarAngle={Math.PI * 0.62}
           />
@@ -75,9 +77,12 @@ export default function FittingViewer3D({ bodyUrl, garmentUrl, onRetry }) {
       <div className="pointer-events-none absolute bottom-3 left-0 right-0 text-center text-xs text-muted">
         드래그로 회전 · 스크롤로 확대/축소
       </div>
-      <button onClick={resetView} className="btn-secondary absolute right-3 top-3 !px-3 !py-1.5 text-xs">
-        시점 초기화
-      </button>
+      <div className="absolute right-3 top-3 flex gap-2">
+        <button onClick={() => setShowGarment((v) => !v)} aria-pressed={!showGarment} className="btn-secondary !px-3 !py-1.5 text-xs">
+          {showGarment ? '의류 숨기기' : '의류 보이기'}
+        </button>
+        <button onClick={resetView} className="btn-secondary !px-3 !py-1.5 text-xs">시점 초기화</button>
+      </div>
     </div>
   )
 }
