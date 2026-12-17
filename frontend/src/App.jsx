@@ -16,6 +16,8 @@ export default function App() {
   const [missing, setMissing] = useState([])
   const [rec, setRec] = useState({ status: 'idle', items: [], isMock: false, error: null })
   const recBusy = useRef(false)
+  const clothesRef = useRef([])
+  clothesRef.current = clothes.items
   const resultRef = useRef(null)
   const [health, setHealth] = useState(null) // null=확인 중, false=연결 실패, 객체=정상
 
@@ -37,7 +39,10 @@ export default function App() {
       Object.keys(body).forEach((k) => !body[k] && delete body[k])
       if (fitting.height) body.height = Number(fitting.height)
       const d = await api.recommend(body)
-      setRec({ status: 'success', items: d.items, isMock: d.isMock, error: null })
+      // 추천 응답에 없는 속성(색상·스타일·핏)은 카탈로그에서 id 로 보완한다.
+      const byId = new Map(clothesRef.current.map((c) => [c.id, c]))
+      const items = d.items.map((it) => ({ ...byId.get(it.id), ...it }))
+      setRec({ status: 'success', items, isMock: d.isMock, error: null })
     } catch (e) {
       setRec({ status: 'error', items: [], isMock: false, error: e.message })
     } finally {
