@@ -9,6 +9,25 @@
 - `.kiro/specs/fitmirror/design.md` — 아키텍처, API/함수 Interface, 알고리즘
 - `.kiro/specs/fitmirror/tasks.md` — 5인 병렬 작업 계획(담당자·선행 Task)
 
+### 개발 환경
+
+- **Python 3.12** (검증 버전: 3.12.1). 3D 생성 도구(`tools/outfit-3d`)가 Python 3.12를 요구하므로 전 팀이 3.12로 맞춘다. 3.13 이상이나 3.11 이하는 사용하지 않는다.
+- Node.js 18+ (Frontend)
+- Blender 5.0 (3D 생성, M4/M5 로컬 실행 시에만 필요)
+
+버전 확인:
+
+```powershell
+python --version   # Python 3.12.x 여야 한다
+```
+
+3.12가 여러 개 깔린 환경에서는 `py -3.12`로 명시한다. 모듈별 가상환경 사용을 권장한다:
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+```
+
 ### 시작하기
 
 1. `.env.example`을 `.env`로 복사한다. 모듈별 `FITMIRROR_BODY|GARMENT|RECOMMEND`를 `mock`으로 두면 다른 모듈 없이 독립 개발할 수 있다.

@@ -28,6 +28,8 @@ A ⊆ {style, color, fit, occasion, size_fit}
 
 ## 실행
 
+Python 3.12 (검증: 3.12.1). Baseline은 표준 라이브러리만 쓴다.
+
 ```powershell
 # 데모
 python ai/recommendation/demo.py
