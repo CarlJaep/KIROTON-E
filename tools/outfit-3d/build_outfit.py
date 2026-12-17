@@ -58,7 +58,93 @@ def torso_section(vertices, edges, y, shoulder_x):
     points = points[np.abs(points[:, 0]) < shoulder_x * 1.20]
     if len(points) < 8:
         raise ValueError("Could not intersect the template torso")
-    return float(np.ptp(points[:, 0])), float(np.ptp(points[:, 2]))
+    return float(np.ptp(points[:, 0])), float(np.ptp(points[:, 2])), float((points[:, 2].min() + points[:, 2].max()) / 2)
+
+
+def leg_section(vertices, edges, y):
+    starts, ends = vertices[edges[:, 0]], vertices[edges[:, 1]]
+    crossing = (starts[:, 1] < y) != (ends[:, 1] < y)
+    a, b = starts[crossing], ends[crossing]
+    points = a + (b - a) * ((y - a[:, 1]) / (b[:, 1] - a[:, 1]))[:, None]
+    points = points[points[:, 0] > 0]
+    if len(points) < 8:
+        return None
+    return (float(np.ptp(points[:, 0])), float(np.ptp(points[:, 2])),
+            float((points[:, 0].min() + points[:, 0].max()) / 2),
+            float((points[:, 2].min() + points[:, 2].max()) / 2))
+
+
+def personalize_legs(changed, vertices, faces, groups, edges, profile, hip, knee, floor, stature):
+    joints = profile.get("silhouette_joint_ratios", {})
+    limbs = profile.get("silhouette_limb_ratios", {})
+    if not joints or not ("thigh_width_fraction" in limbs or "calf_width_fraction" in limbs):
+        return
+    ankle = joint_center(vertices, faces, groups, "joint-l-ankle")
+    y = vertices[:, 1]
+    joint_levels = [ankle[1], knee[1], hip[1]]
+    centerline_x = np.array([ankle[0], knee[0], hip[0]])
+    # Keep the legs independent. Observed spacing is respected up to the
+    # minimum required for two surfaces to retain a small clearance.
+    observed_centers = centerline_x.copy()
+    for index, name in enumerate(("ankle", "knee", "hip")):
+        span = joints.get(f"{name}_span_fraction")
+        if span is not None and .035 <= span <= .25:
+            observed_centers[index] = span * stature / 2
+    if "ankle_span_fraction" not in joints and "knee_span_fraction" in joints:
+        observed_centers[0] = observed_centers[1] + .4 * (centerline_x[0] - centerline_x[1])
+
+    sections = [
+        (ankle[1], "ankle"),
+        (knee[1] + .45 * (ankle[1] - knee[1]), "calf"),
+        (knee[1], "knee"),
+        (hip[1] + .48 * (knee[1] - hip[1]), "thigh"),
+    ]
+    anchors = []
+    for level, name in sections:
+        section = leg_section(vertices, edges, level)
+        if section is None:
+            continue
+        width, depth, base_center, z_center = section
+        observed_width = limbs.get(f"{name}_width_fraction")
+        observed_depth = limbs.get(f"{name}_depth_fraction")
+        width_scale = np.clip(observed_width * stature * .89 / max(width, .01), .78, 1.48) if observed_width else 1.
+        depth_scale = np.clip(observed_depth * stature * .83 / max(depth, .01), .78, 1.42) if observed_depth else 1 + .65 * (width_scale - 1)
+        desired_center = np.interp(level, joint_levels, observed_centers)
+        desired_center = max(desired_center, width * width_scale / 2 + .05)
+        anchors.append((level, width_scale, depth_scale, base_center, desired_center, z_center))
+    if len(anchors) < 2:
+        return
+    anchors.sort()
+    first, last = anchors[0], anchors[-1]
+    anchors = [(floor, 1., 1., first[3], first[4], first[5]), *anchors,
+               (hip[1], 1., 1., hip[0], observed_centers[-1], hip[2])]
+    levels, wx, wz, source_x, target_x, center_z = np.array(anchors).T
+    sign = np.sign(vertices[:, 0])
+    xs = np.interp(y, levels, source_x)
+    xt = np.interp(y, levels, target_x)
+    zc = np.interp(y, levels, center_z)
+    leg_x = sign * (xt + (np.abs(vertices[:, 0]) - xs) * np.interp(y, levels, wx))
+    leg_z = zc + (vertices[:, 2] - zc) * np.interp(y, levels, wz)
+    blend = np.clip((hip[1] - .40 - y) / 1.55, 0., 1.)
+    changed[:, 0] = changed[:, 0] * (1 - blend) + leg_x * blend
+    changed[:, 2] = changed[:, 2] * (1 - blend) + leg_z * blend
+
+
+def personalize_height(changed, vertices, faces, groups, profile, floor, top, hip, knee, shoulder):
+    joints = profile.get("silhouette_joint_ratios", {})
+    if not joints:
+        return
+    ankle = joint_center(vertices, faces, groups, "joint-l-ankle")
+    stature = top - floor
+    levels = [floor, ankle[1], knee[1], hip[1], shoulder[1], top]
+    target = [floor]
+    for name, level, maximum_shift in zip(("ankle", "knee", "hip", "shoulder"), levels[1:-1], (.035, .065, .080, .055)):
+        observed = joints.get(f"{name}_height_fraction", (level - floor) / stature)
+        desired = floor + observed * stature
+        target.append(float(np.clip(desired, level - maximum_shift * stature, level + maximum_shift * stature)))
+    target.append(top)
+    if np.all(np.diff(target) > stature * .035):
+        changed[:, 1] = np.interp(vertices[:, 1], levels, target)
 
 
 def deform_silhouette(vertices, faces, groups, profile, shoulder, hip, shoulder_factor):
@@ -71,15 +157,19 @@ def deform_silhouette(vertices, faces, groups, profile, shoulder, hip, shoulder_
     stature = top - floor
     torso_height = shoulder[1] - hip[1]
     anchors = []
+    center_shifts = []
     measurements = {}
+    hip_section = sections.get("hip", {})
+    hip_level = shoulder[1] - hip_section.get("torso_position", 1.05) * torso_height
+    _, _, hip_center = torso_section(vertices, edges, hip_level, shoulder[0])
     for name, section in sections.items():
-        if name not in ("chest", "waist", "abdomen", "hip"):
+        if not .25 <= section.get("torso_position", -1) <= 1.15:
             continue
         observed_width = section.get("width_ratio")
         if observed_width is None or not .10 <= observed_width <= .43:
             continue
         level = shoulder[1] - section["torso_position"] * torso_height
-        base_width, base_depth = torso_section(vertices, edges, level, shoulder[0])
+        base_width, base_depth, base_center = torso_section(vertices, edges, level, shoulder[0])
         # The photographs include clothing, so allow modest ease when
         # estimating the underlying body from the visible silhouette.
         target_width = observed_width * stature * .94
@@ -90,6 +180,11 @@ def deform_silhouette(vertices, faces, groups, profile, shoulder, hip, shoulder_
         else:
             depth = 1 + .72 * (width - 1)
         anchors.append((float(level), width, depth))
+        side_offset = section.get("sagittal_center_offset")
+        if side_offset is not None:
+            desired_center = hip_center + (side_offset - hip_section.get("sagittal_center_offset", 0.)) * stature
+            scaled_center = .12 + (base_center - .12) * depth
+            center_shifts.append((level, float(np.clip(desired_center - scaled_center, -.075 * stature, .075 * stature))))
         measurements[name] = {
             "template_width_m": base_width / stature * profile["height_m"],
             "template_depth_m": base_depth / stature * profile["height_m"],
@@ -103,7 +198,12 @@ def deform_silhouette(vertices, faces, groups, profile, shoulder, hip, shoulder_
     lower, upper = anchors[0], anchors[-1]
     mid_width = max(anchor[1] for anchor in anchors)
     mid_depth = max(anchor[2] for anchor in anchors)
-    shoulder_width = max(shoulder_factor, 1 + .65 * (upper[1] - 1))
+    shoulder_span = profile.get("silhouette_joint_ratios", {}).get("shoulder_span_fraction")
+    if shoulder_span is not None and .15 <= shoulder_span <= .37:
+        shoulder_width = max(float(np.clip(shoulder_span * stature / (2 * shoulder[0]), .85, 1.50)),
+                             1 + .12 * (upper[1] - 1))
+    else:
+        shoulder_width = max(shoulder_factor, 1 + .65 * (upper[1] - 1))
     neck_y = shoulder[1] + .95
     thigh_level = lower[0] - 2.0
     thigh_width = 1 + .30 * (mid_width - 1)
@@ -133,29 +233,42 @@ def deform_silhouette(vertices, faces, groups, profile, shoulder, hip, shoulder_
     torso_x = np.clip(x, -shoulder[0], shoulder[0])
     knee = joint_center(vertices, faces, groups, "joint-l-knee")
     leg_center = np.interp(y, [floor, knee[1], hip[1]], [knee[0], knee[0], hip[0]])
-    leg_blend = np.clip((hip[1] - y) / 1.6, 0., 1.)
+    leg_blend = np.clip((hip[1] - .40 - y) / 1.45, 0., 1.)
     local_x = torso_x * (1 - leg_blend) + (x - np.sign(x) * leg_center) * leg_blend
     changed[:, 0] += local_x * (width_factor - 1)
     arm_weight = np.clip((shoulder[0] + .85 - np.abs(x)) / .85, 0., 1.)
     depth_weight = np.maximum(arm_weight, leg_blend)
     changed[:, 2] = .12 + (vertices[:, 2] - .12) * (1 + (depth_factor - 1) * depth_weight)
-    limb_ratio = profile.get("silhouette_limb_ratios", {}).get("upper_arm_width_fraction")
-    if limb_ratio is not None:
+    if center_shifts:
+        center_shifts.extend([(lower[0] - 1.3, 0.), (shoulder[1], 0.)])
+        center_shifts.sort()
+        shift_levels, shifts = np.array(center_shifts).T
+        changed[:, 2] += np.interp(y, shift_levels, shifts) * arm_weight
+
+    personalize_legs(changed, vertices, faces, groups, edges, profile, hip, knee, floor, stature)
+    limb_proportions = profile.get("silhouette_limb_ratios", {})
+    for limb_name, start_joint, end_joint, position in (
+        ("upper_arm_width_fraction", "shoulder", "elbow", .60),
+        ("forearm_width_fraction", "elbow", "hand", .45),
+    ):
+        limb_ratio = limb_proportions.get(limb_name)
+        if limb_ratio is None:
+            continue
         for side in ("l", "r"):
-            start = joint_center(vertices, faces, groups, f"joint-{side}-shoulder")
-            end = joint_center(vertices, faces, groups, f"joint-{side}-elbow")
+            start = joint_center(vertices, faces, groups, f"joint-{side}-{start_joint}")
+            end = joint_center(vertices, faces, groups, f"joint-{side}-{end_joint}")
             direction = end - start
             along = ((vertices - start) @ direction) / np.dot(direction, direction)
             radial = vertices - (start + along[:, None] * direction)
             radius = np.linalg.norm(radial, axis=1)
             normal = np.array([-direction[1], direction[0], 0.])
             normal /= np.linalg.norm(normal)
-            band = (np.abs(along - .60) < .12) & (radius < 1.15)
+            band = (np.abs(along - position) < .12) & (radius < 1.15)
             if np.count_nonzero(band) < 6:
                 continue
             base_width = np.ptp(radial[band] @ normal)
             factor = np.clip(limb_ratio * stature * .90 / max(base_width, .01), .85, 1.55)
-            taper = np.sin(np.pi * np.clip(along / 1.4, 0., 1.)) ** 1.5
+            taper = np.sin(np.pi * np.clip(along / 1.12, 0., 1.)) ** 1.5
             taper *= np.clip((1.25 - radius) / .30, 0., 1.)
             changed += radial * ((factor - 1) * taper)[:, None]
     head_ratios = profile.get("silhouette_head_ratios", {})
@@ -176,6 +289,7 @@ def deform_silhouette(vertices, faces, groups, profile, shoulder, hip, shoulder_
             changed[:, 0] *= head_x
             head_center = float((face_band[:, 2].min() + face_band[:, 2].max()) / 2)
             changed[:, 2] = head_center + (changed[:, 2] - head_center) * head_z
+    personalize_height(changed, vertices, faces, groups, profile, floor, top, hip, knee, shoulder)
     return changed, float(shoulder_width), float(lower[1]), measurements
 
 
@@ -202,6 +316,43 @@ def deform_body(vertices, faces, groups, profile):
     # Depth is inferred conservatively because only a front photograph is available.
     changed[:, 2] = 0.12 + (vertices[:, 2] - 0.12) * (1 + (width - 1) * .28)
     return changed, float(shoulder_factor), float(hip_factor), {}
+
+
+def report_body_proportions(template, shapes, faces, body_faces, groups, used, profile, measurements, scale, floor):
+    if not measurements:
+        return {}
+    joint_report = {}
+    template_floor = template[used, 1].min()
+    template_height = np.ptp(template[used, 1])
+    stature = profile["height_m"]
+    ratios = profile.get("silhouette_joint_ratios", {})
+    for name, group in (("shoulder", "shoulder"), ("hip", "upper-leg"), ("knee", "knee"), ("ankle", "ankle")):
+        old = joint_center(template, faces, groups, f"joint-l-{group}")
+        new = joint_center(shapes, faces, groups, f"joint-l-{group}")
+        joint_report[name] = {
+            "template_height_fraction": float((old[1] - template_floor) / template_height),
+            "model_height_fraction": float((new[1] - floor) * scale / stature),
+            "photo_height_fraction": ratios.get(f"{name}_height_fraction"),
+            "template_span_fraction": float(2 * old[0] / template_height),
+            "model_span_fraction": float(2 * new[0] * scale / stature),
+            "photo_span_fraction": ratios.get(f"{name}_span_fraction"),
+        }
+    edges = np.array(sorted({tuple(sorted((a, b))) for face in body_faces
+                             for a, b in zip(face, face[1:] + face[:1])}))
+    shoulder_x = joint_center(shapes, faces, groups, "joint-l-shoulder")[0]
+    for name, measurement in measurements.items():
+        photo_level = profile["silhouette_sections"][name].get("height_ratio")
+        if photo_level is None:
+            continue
+        level = floor + photo_level * stature / scale
+        try:
+            width, depth, _ = torso_section(shapes, edges, level, max(shoulder_x, measurement["estimated_width_m"] / (2 * scale)))
+        except ValueError:
+            continue
+        measurement["photo_height_fraction"] = photo_level
+        measurement["model_width_m"] = width * scale
+        measurement["model_depth_m"] = depth * scale
+    return joint_report
 
 def bind_clothing(path, body, vertex_count):
     lines = path.read_text(encoding="utf-8").splitlines()
@@ -279,7 +430,8 @@ def fit_shirt(vertices, faces, image_profile, scale):
     chest_factor = np.clip(target_chest / chest, 1.02, 1.43)
     hem_factor = np.clip(target_hem / hem, 1.02, 1.44)
     change = vertices.copy()
-    radial_scale = np.interp(y, [lo, hem_y, chest_y, 5.15, hi],
+    upper_y = chest_y + .58 * (hi - chest_y)
+    radial_scale = np.interp(y, [lo, hem_y, chest_y, upper_y, hi],
                              [hem_factor, hem_factor, chest_factor, 1.04, 1.00])
     change[:, 0] *= radial_scale
     change[:, 2] = .12 + (change[:, 2] - .12) * radial_scale
@@ -623,9 +775,11 @@ def main():
     body_uv = [f for f,g in zip(all_uv,groups) if g=="body"]
     used = sorted({i for f in body_faces for i in f})
     indices = {old:new for new,old in enumerate(used)}
-    shapes, shoulder_factor, hip_factor, measurements = deform_body(adult_male_template(raw, assets), all_faces, groups, profile)
+    template = adult_male_template(raw, assets)
+    shapes, shoulder_factor, hip_factor, measurements = deform_body(template, all_faces, groups, profile)
     floor = shapes[used,1].min()
     scale = profile["height_m"] / (shapes[used,1].max()-floor)
+    joint_report = report_body_proportions(template, shapes, all_faces, body_faces, groups, used, profile, measurements, scale, floor)
     body = mesh_object("Body", to_blender(shapes[used],scale,floor),
                        [[indices[i] for i in f] for f in body_faces], uv, body_uv,
                        material("Warm neutral mannequin", (.43,.34,.28), .87))
@@ -684,6 +838,7 @@ def main():
         "person_profile_applied":profile["source_reference"] != "standard template",
         "body_silhouette_applied": bool(measurements),
         "estimated_torso_sections": measurements,
+        "body_joint_proportions": joint_report,
         "shirt_fit":fit,
         "shirt_body_intersection_face_pairs":shirt["body_intersection_face_pairs"],
         "shirt_trousers_intersection_face_pairs":shirt["trousers_intersection_face_pairs"],

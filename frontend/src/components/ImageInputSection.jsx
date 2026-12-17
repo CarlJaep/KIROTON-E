@@ -9,6 +9,7 @@ function OptionalViews({ views, onChange }) {
   return (
     <div className="mt-3 space-y-2">
       <p className="text-xs font-medium text-muted">추가 사진 (선택, 같은 사람)</p>
+      <p className="text-xs text-muted">측면·후면 사진을 추가하면 몸통 두께와 체형을 더 정확하게 추정할 수 있어요.</p>
       {[["sideLeft", "왼쪽 측면"], ["sideRight", "오른쪽 측면"], ["back", "후면"]].map(([key, label]) => (
         <div key={key} className="flex items-center justify-between gap-3 text-xs">
           <label className="flex min-w-0 flex-1 items-center justify-between gap-2">

@@ -274,8 +274,9 @@ def analyze_person(image, model, height, height_assumed, reference, *, side_imag
 
     silhouette = analyze_body_silhouette(image, model, height, side_images=side_images, back_image=back_image)
     profile.update(silhouette)
-    if len(profile.get("silhouette_sections", {})) >= 2:
-        profile["scope"] = "Photo-informed torso silhouette; covered body and template head are approximate."
+    if len(profile.get("silhouette_sections", {})) < 2:
+        raise ValueError("Full-body silhouette could not be measured; use a clear standing full-body photo")
+    profile["scope"] = "Photo-informed torso, joint and limb proportions; covered body and facial details are approximate."
     return profile
 
 

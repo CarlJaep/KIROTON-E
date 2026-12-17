@@ -94,6 +94,8 @@ export default function FittingResultSection({ fit, onRetry }) {
         <dl className="rise mt-3 flex flex-wrap gap-x-6 gap-y-1 text-sm text-muted">
           {result.garmentName && <div className="flex gap-1.5"><dt>의류</dt><dd className="font-medium text-ink">{result.garmentName}</dd></div>}
           {result.measurements?.height && <div className="flex gap-1.5"><dt>키</dt><dd className="font-medium text-ink">{result.measurements.height}cm</dd></div>}
+          {result.measurements?.shoulder_width && <div className="flex gap-1.5"><dt>어깨 폭(추정)</dt><dd className="font-medium text-ink">{result.measurements.shoulder_width}cm</dd></div>}
+          {result.measurements?.chest && <div className="flex gap-1.5"><dt>가슴둘레(추정)</dt><dd className="font-medium text-ink">{result.measurements.chest}cm</dd></div>}
           {result.sizeSource && <div className="flex gap-1.5"><dt>사이즈</dt><dd className="font-medium text-ink">{result.sizeSource === 'chart' ? '실측 반영' : '기본값'}</dd></div>}
           {result.source === 'prebaked' && <div className="flex gap-1.5"><dt>인체 모델</dt><dd className="font-medium text-ink">사전 생성 모델{result.fallbackReason && <span className="ml-1 font-normal text-muted">({FALLBACK_LABEL[result.fallbackReason] || result.fallbackReason})</span>}</dd></div>}
           {result.garmentSource === 'prebaked' && <div className="flex gap-1.5"><dt>의류 모델</dt><dd className="font-medium text-ink">데모 모델{result.garmentFallbackReason && <span className="ml-1 font-normal text-muted">({FALLBACK_LABEL[result.garmentFallbackReason] || result.garmentFallbackReason})</span>}</dd></div>}

@@ -17,6 +17,7 @@ export function validateImage(file) {
 const revoke = (url) => url && url.startsWith('blob:') && URL.revokeObjectURL(url)
 
 const IDLE = { status: 'idle', step: null, result: null, error: null }
+const BODY_MODEL_REVISION = 'photo-joints-v5'
 
 // 입력(사진/의류/키)과 착장 요청 상태를 한 곳에서 관리한다.
 export function useFitting() {
@@ -78,7 +79,7 @@ export function useFitting() {
       setFit({ status: 'loading', step: 'body', result: null, error: null })
       try {
         const fileKey = (file) => file ? `${file.name}:${file.size}:${file.lastModified}` : ''
-        const key = [fileKey(photo.file), height, fileKey(views.sideLeft), fileKey(views.sideRight), fileKey(views.back)].join(':')
+        const key = [BODY_MODEL_REVISION, fileKey(photo.file), height, fileKey(views.sideLeft), fileKey(views.sideRight), fileKey(views.back)].join(':')
         let body = bodyCache.current?.key === key ? bodyCache.current.body : null
         if (!body) {
           body = await api.createBody({ photo: photo.file, height, views })

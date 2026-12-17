@@ -47,6 +47,8 @@ _USER_ERRORS = (
      "어깨와 골반이 잘 보이는 정면 사진을 사용해 주세요."),
     ("Invalid body proportions", "no_person", 422,
      "신체 비율을 추정하지 못했습니다. 정면 전신 사진을 사용해 주세요."),
+    ("Full-body silhouette could not be measured", "no_person", 422,
+     "체형 윤곽을 추정하지 못했습니다. 머리와 발이 모두 보이는 정면 전신 사진을 사용해 주세요."),
     ("cannot identify image file", "invalid_image", 400,
      "이미지 파일을 읽을 수 없습니다. JPG, PNG, WEBP 파일을 사용해 주세요."),
 )
@@ -246,7 +248,8 @@ def _measurements(glb, verification_json):
                 # Ramanujan ellipse perimeter approximation, in centimeters.
                 result["chest"] = round(100 * math.pi * (3 * (a + b) - math.sqrt((3 * a + b) * (a + 3 * b))), 1)
                 # Base template has a shoulder-joint span of about 21.6% of height.
-                result["shoulder_width"] = round(height_cm * .216 * fit.get("shoulder_factor", 1), 1)
+                actual_span = fit.get("body_joint_proportions", {}).get("shoulder", {}).get("model_span_fraction")
+                result["shoulder_width"] = round(height_cm * (actual_span if actual_span is not None else .216 * fit.get("shoulder_factor", 1)), 1)
     return result
 
 
