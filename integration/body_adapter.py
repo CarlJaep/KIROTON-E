@@ -32,6 +32,9 @@ PREBAKED_BODY = REPO / "models" / "outfit-v1" / "body.glb"
 # Already ignored by tools/outfit-3d/.gitignore (generated/).
 DEFAULT_OUTPUT_ROOT = TOOL_DIR / "generated" / "web-body"
 HEIGHT_RANGE_M = (1.45, 2.05)
+# Approximate adult proportions (value / height), sex-neutral. Used only for
+# fields the tool cannot measure; see _measurements.
+ESTIMATE_RATIOS = {"shoulder_width": 0.25, "chest": 0.54, "torso_length": 0.30}
 SUPPORTED_IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp"}
 
 # Tool error text -> (code, HTTP status, user message). Anything not listed is
@@ -76,9 +79,10 @@ def generate_body_model(person_image_path: str | None = None,
     shirt_image_path: the tool always builds a T-shirt too; when omitted the
         tool's public reference shirt photo is used.
 
-    Returns ``{model_path, measurements, source, elapsed_ms, is_mock,
-    fallback_reason}``. ``measurements`` values are cm; fields the tool does
-    not measure are ``None``. Raises ``BodyError`` for invalid input.
+    Returns ``{model_path, measurements, measurements_estimated, source,
+    elapsed_ms, is_mock, fallback_reason}``. ``measurements`` values are cm
+    floats; shoulder_width, chest and torso_length are height-based estimates.
+    Raises ``BodyError`` for invalid input.
     """
     started = time.monotonic()
     height_m = _validate_height(height_m)
@@ -133,6 +137,7 @@ def generate_body_model(person_image_path: str | None = None,
     return {
         "model_path": str(body),
         "measurements": _measurements(body, run_dir / "glb-verification.json"),
+        "measurements_estimated": True,
         "source": "generated",
         "elapsed_ms": _elapsed(started),
         "is_mock": False,
@@ -195,6 +200,7 @@ def _prebaked(started, *, is_mock, reason):
     return {
         "model_path": str(PREBAKED_BODY),
         "measurements": _measurements(PREBAKED_BODY, None),
+        "measurements_estimated": True,
         "source": "prebaked",
         "elapsed_ms": _elapsed(started),
         "is_mock": is_mock,
@@ -206,7 +212,9 @@ def _measurements(glb, verification_json):
     """Height (cm) from the tool's verification report, else from GLB bounds.
 
     The tool does not output shoulder width, chest or torso length in metres
-    (it only stores ratios), so those stay ``None`` instead of being invented.
+    (it only stores ratios). The Spec requires floats, so those three are
+    estimated from height with ``ESTIMATE_RATIOS``; results carry
+    ``measurements_estimated: True``.
     """
     height = None
     if verification_json is not None and verification_json.is_file():
@@ -214,8 +222,11 @@ def _measurements(glb, verification_json):
     if height is None:
         low, high = glb_bounds(glb)
         height = high[1] - low[1]
-    return {"height": round(height * 100, 1), "shoulder_width": None,
-            "chest": None, "torso_length": None}
+    height_cm = height * 100
+    result = {"height": round(height_cm, 1)}
+    for name, ratio in ESTIMATE_RATIOS.items():
+        result[name] = round(height_cm * ratio, 1)
+    return result
 
 
 def glb_bounds(path):

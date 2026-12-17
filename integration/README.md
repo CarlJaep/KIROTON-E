@@ -57,7 +57,8 @@ except BodyError as error:
 
 ```jsonc
 { "model_path": ".../body.glb",
-  "measurements": {"height": 175.0, "shoulder_width": null, "chest": null, "torso_length": null},
+  "measurements": {"height": 175.0, "shoulder_width": 43.8, "chest": 94.5, "torso_length": 52.5},
+  "measurements_estimated": true,   // 키 외 3개는 키 기반 추정치
   "source": "generated" | "prebaked",
   "elapsed_ms": 412,
   "is_mock": true,
@@ -81,7 +82,7 @@ Blender 5.0이 PATH 또는 `C:\Program Files\Blender Foundation\Blender 5.0\`에
 
 ## 지원하지 않는 기능
 
-- 어깨너비·가슴둘레·상체 길이의 cm 값: 도구가 비율만 계산하므로 `null`을 반환한다. 키만 실측값이다.
+- 어깨너비·가슴둘레·상체 길이의 실측값: 도구가 비율만 계산하므로 키 × 표준 비율(0.25, 0.54, 0.30)로 추정한다. 사진 체형은 반영되지 않는다. 화면에는 "추정치"로 표시해야 한다(`measurements_estimated: true`). Backend `BodyResponse`는 이 플래그를 아직 전달하지 않으므로 필요하면 M3가 필드를 추가한다.
 - 여러 사람 검출(`multiple_persons`): 도구가 한 명만 검출하도록 설정되어 있어 구분할 수 없다.
 - 인체만 단독 생성: 도구가 항상 티셔츠도 함께 만든다. 셔츠 이미지가 없으면 도구의 공개 참고 셔츠 사진을 사용한다.
 - 리깅, 실시간 천 시뮬레이션, 반팔 티셔츠 외 의류.
