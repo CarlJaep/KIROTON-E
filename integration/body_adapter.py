@@ -39,9 +39,9 @@ SUPPORTED_IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp"}
 _USER_ERRORS = (
     ("No person detected", "no_person", 422,
      "사진에서 사람을 찾지 못했습니다. 한 명이 나온 정면 전신 사진을 사용해 주세요."),
-    ("Insufficient shoulder/hip visibility", "person_not_visible", 422,
+    ("Insufficient shoulder/hip visibility", "no_person", 422,
      "어깨와 골반이 잘 보이는 정면 사진을 사용해 주세요."),
-    ("Invalid body proportions", "person_not_visible", 422,
+    ("Invalid body proportions", "no_person", 422,
      "신체 비율을 추정하지 못했습니다. 정면 전신 사진을 사용해 주세요."),
     ("cannot identify image file", "invalid_image", 400,
      "이미지 파일을 읽을 수 없습니다. JPG, PNG, WEBP 파일을 사용해 주세요."),

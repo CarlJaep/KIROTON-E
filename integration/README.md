@@ -65,7 +65,7 @@ except BodyError as error:
 ```
 
 - 모드: `FITMIRROR_BODY=mock|real`(기본 mock). Real에서 도구·Blender가 없거나 실패하면 사전 생성 GLB로 폴백하고 `fallback_reason`을 채운다.
-- `BodyError` 코드: `height_out_of_range`(400), `invalid_image`(400), `no_person`(422), `person_not_visible`(422).
+- `BodyError` 코드: `height_out_of_range`(400), `invalid_image`(400), `no_person`(422, 어깨·골반이 안 보이는 사진 포함). `invalid_image`는 Backend 오류 코드 표(`CLIENT_ERROR_STATUS`)에 없어 현재 502로 처리되므로 M3가 400으로 추가해야 한다.
 - `output_dir` 아래에 실행마다 새 하위 폴더가 생긴다. 폴더 안 `analysis/`에 사진 마스크·랜드마크가 저장되므로 Backend가 `/api/reset` 때 함께 지운다. 원본 사진 삭제도 Backend 담당이다.
 - 도구 출력(stdout/stderr)은 Adapter가 캡처하고 로그에 남기지 않는다.
 
