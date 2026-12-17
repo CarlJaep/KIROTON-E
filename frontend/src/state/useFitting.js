@@ -21,6 +21,7 @@ const IDLE = { status: 'idle', step: null, result: null, error: null }
 // 입력(사진/의류/키)과 착장 요청 상태를 한 곳에서 관리한다.
 export function useFitting() {
   const [photo, setPhotoState] = useState(null) // { file, url }
+  const [views, setViews] = useState({}) // optional sideLeft, sideRight, back files
   const [garment, setGarmentState] = useState(null) // { kind, id?, file?, name, url }
   const [height, setHeight] = useState('')
   const [fit, setFit] = useState(IDLE)
@@ -39,6 +40,12 @@ export function useFitting() {
       revoke(prev?.url)
       return file ? { file, url: URL.createObjectURL(file) } : null
     })
+    bodyCache.current = null
+    setViews({})
+  }, [])
+
+  const setViewPhoto = useCallback((view, file) => {
+    setViews((previous) => ({ ...previous, [view]: file || null }))
     bodyCache.current = null
   }, [])
 
@@ -70,14 +77,19 @@ export function useFitting() {
       busy.current = true
       setFit({ status: 'loading', step: 'body', result: null, error: null })
       try {
-        const key = `${photo.file.name}:${photo.file.size}:${photo.file.lastModified}:${height}`
+        const fileKey = (file) => file ? `${file.name}:${file.size}:${file.lastModified}` : ''
+        const key = [fileKey(photo.file), height, fileKey(views.sideLeft), fileKey(views.sideRight), fileKey(views.back)].join(':')
         let body = bodyCache.current?.key === key ? bodyCache.current.body : null
         if (!body) {
-          body = await api.createBody({ photo: photo.file, height })
+          body = await api.createBody({ photo: photo.file, height, views })
+          if (body.source === 'prebaked' && body.fallbackReason) {
+            throw new Error(`사진으로 인체 모델을 생성하지 못했습니다. (${body.fallbackReason})`)
+          }
           bodyCache.current = { key, body }
         }
         setFit((f) => ({ ...f, step: 'garment' }))
-        const gm = await api.getGarment(g.kind === 'catalog' ? { kind: 'catalog', id: g.id } : g)
+        const gm = await api.getGarment(g.kind === 'catalog' ? { kind: 'catalog', id: g.id } : g,
+          { bodyPhoto: photo.file, height, views })
 
         let previewUrl = gm.previewUrl
         if (!previewUrl && USE_MOCK) {
@@ -97,6 +109,9 @@ export function useFitting() {
             previewUrl,
             measurements: body.measurements,
             source: body.source,
+            fallbackReason: body.fallbackReason,
+            garmentSource: gm.source,
+            garmentFallbackReason: gm.fallbackReason,
             sizeSource: gm.sizeSource,
             isMock: body.isMock || gm.isMock,
             garmentName: g.name,
@@ -108,7 +123,7 @@ export function useFitting() {
         busy.current = false
       }
     },
-    [photo, garment, height],
+    [photo, garment, height, views],
   )
 
   // 추천 카드의 착장 적용: 의류 입력을 바꾸고, 사진이 있으면 바로 착장을 갱신한다.
@@ -131,7 +146,7 @@ export function useFitting() {
   }, [setPhoto, clearGarment])
 
   return {
-    photo, setPhoto,
+    photo, setPhoto, views, setViewPhoto,
     garment, setUploadGarment, setCatalogGarment, clearGarment,
     height, setHeight,
     fit, run, resetAll, applyRecommended,

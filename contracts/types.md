@@ -18,6 +18,12 @@ Spec(`.kiro/specs/fitmirror/`)이 단일 출처이다. 이 문서는 모듈 간 
 > 단위 주의: `preferences.height`는 **cm**다(Backend `/api/recommend` 스키마와 동일, 예: 175).
 > 3D 인체 API `/api/body`의 `height`는 **미터**(예: 1.75)이므로 혼동하지 않는다.
 
+## 사진 기반 3D 착장
+
+`/api/body`의 multipart 요청은 `photo`(정면), `side_photos`(선택, 최대 두 장), `back_photo`(선택), `height`, `client_id`를 받는다.
+
+`/api/garment`의 multipart 요청은 `image` 또는 `catalog_id`와 함께 동일한 인체 사진을 `body_photo`, `side_photos`, `back_photo`, `height`로 전달할 수 있다. 맞춤 착장에는 인체 생성과 같은 사진 및 신장을 사용한다. 의류 응답의 `source`는 `generated`, `catalog`, `prebaked` 중 하나이며 `fallback_reason`은 선택적인 오류 코드이다. 실제 모드에서 의류 생성 실패 시 `garment_generation_failed`를 반환한다.
+
 ## Clothing (catalog.json 항목)
 
 ```jsonc

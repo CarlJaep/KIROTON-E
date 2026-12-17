@@ -1,4 +1,34 @@
 ﻿import ImageDropzone from './ImageDropzone'
+import { SafeImg } from './common'
+import { ACCEPT_ATTR } from '../constants'
+import { validateImage } from '../state/useFitting'
+import { useState } from 'react'
+
+function OptionalViews({ views, onChange }) {
+  const [error, setError] = useState('')
+  return (
+    <div className="mt-3 space-y-2">
+      <p className="text-xs font-medium text-muted">추가 사진 (선택, 같은 사람)</p>
+      {[["sideLeft", "왼쪽 측면"], ["sideRight", "오른쪽 측면"], ["back", "후면"]].map(([key, label]) => (
+        <div key={key} className="flex items-center justify-between gap-3 text-xs">
+          <label className="flex min-w-0 flex-1 items-center justify-between gap-2">
+            <span>{label}</span>
+            <input type="file" accept={ACCEPT_ATTR} className="max-w-44 text-xs" onChange={(event) => {
+              const file = event.target.files?.[0]
+              if (!file) return
+              const message = validateImage(file)
+              setError(message || '')
+              if (!message) onChange(key, file)
+              event.target.value = ''
+            }} />
+          </label>
+          {views[key] && <span className="flex min-w-0 gap-1"><span className="max-w-24 truncate" title={views[key].name}>{views[key].name}</span><button type="button" onClick={() => onChange(key, null)} className="text-danger">삭제</button></span>}
+        </div>
+      ))}
+      {error && <p role="alert" className="text-xs text-danger">{error}</p>}
+    </div>
+  )
+}
 
 function CatalogPicker({ clothes, selectedId, onSelect }) {
   return (
@@ -19,7 +49,7 @@ function CatalogPicker({ clothes, selectedId, onSelect }) {
                 onClick={() => onSelect(c)}
                 className={`h-14 w-14 overflow-hidden rounded-xl border-2 bg-soft transition hover:scale-105 ${selectedId === c.id ? 'border-accent' : 'border-transparent'}`}
               >
-                <img src={c.image_url} alt="" className="h-full w-full object-cover" />
+                <SafeImg src={c.image_url} alt={c.name} label={c.name} className="h-full w-full object-cover" />
               </button>
             </li>
           ))}
@@ -30,7 +60,7 @@ function CatalogPicker({ clothes, selectedId, onSelect }) {
 }
 
 export default function ImageInputSection({ fitting, clothes }) {
-  const { photo, setPhoto, garment, setUploadGarment, setCatalogGarment, clearGarment, height, setHeight } = fitting
+  const { photo, setPhoto, views, setViewPhoto, garment, setUploadGarment, setCatalogGarment, clearGarment, height, setHeight } = fitting
   return (
     <section aria-labelledby="input-title">
       <h2 id="input-title" className="sr-only">이미지 입력</h2>
@@ -68,6 +98,7 @@ export default function ImageInputSection({ fitting, clothes }) {
             onFile={setPhoto}
             onClear={() => setPhoto(null)}
           />
+          {photo && <OptionalViews views={views} onChange={setViewPhoto} />}
           <div className="mt-4 grid gap-3">
             <label className="flex items-center justify-between gap-3 text-sm">
               <span className="font-medium">키 <span className="font-normal text-muted">(선택, 145~205cm)</span></span>

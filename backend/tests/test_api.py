@@ -15,6 +15,10 @@ from app.providers import registry  # noqa: E402
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "TMP_DIR", tmp_path / "tmp")
+    for name in config.MODE:
+        monkeypatch.setitem(config.MODE, name, "mock")
+        monkeypatch.setitem(registry.MODES, name, "mock")
+        monkeypatch.setitem(registry.FUNCS, name, registry._MOCK[name])
     with TestClient(app, raise_server_exceptions=False) as c:
         yield c
 
@@ -110,7 +114,62 @@ def test_garment_catalog(client):
     assert r.status_code == 200
     j = r.json()
     assert j["is_mock"] is True and j["size_source"] == "chart" and j["preview_url"].startswith("/static/clothes/")
+    assert j["source"] == "prebaked" and j["fallback_reason"] is None
     assert client.get(j["model_url"]).content[:4] == b"glTF"
+
+
+def test_real_garment_does_not_return_demo_after_tool_failure(client, monkeypatch):
+    monkeypatch.setitem(config.MODE, "garment", "real")
+    monkeypatch.setitem(registry.MODES, "garment", "real")
+    monkeypatch.setitem(registry.FUNCS, "garment", lambda *_: {
+        "model_path": str(config.MOCK_MODEL_DIR / "tshirt.glb"),
+        "source": "prebaked", "is_mock": False,
+        "fallback_reason": "tool_failed: private tool output",
+    })
+    response = client.post("/api/garment", files={"image": ("black.png", img(), "image/png")})
+    assert response.status_code == 502
+    assert response.json()["code"] == "garment_generation_failed"
+    assert "tool_failed" in response.json()["message"] and "private" not in response.text
+
+
+def test_real_garment_missing_adapter_is_not_a_success(client, monkeypatch):
+    monkeypatch.setitem(config.MODE, "garment", "real")
+    response = client.post("/api/garment", files={"image": ("black.png", img(), "image/png")})
+    assert response.status_code == 502
+    assert response.json()["code"] == "garment_generation_failed"
+    assert "garment_provider_unavailable" in response.json()["message"]
+
+
+def test_generated_garment_source_is_returned(client, monkeypatch, tmp_path):
+    output = tmp_path / "shirt.glb"
+    output.write_bytes(b"glTF")
+    monkeypatch.setitem(config.MODE, "garment", "real")
+    monkeypatch.setitem(registry.MODES, "garment", "real")
+    monkeypatch.setitem(registry.FUNCS, "garment", lambda *_: {
+        "model_path": str(output), "source": "generated", "is_mock": False,
+    })
+    response = client.post("/api/garment", files={"image": ("black.png", img(), "image/png")})
+    assert response.status_code == 200
+    assert response.json()["source"] == "generated"
+    assert response.json()["model_url"].startswith("/static/garments/upload/")
+    assert response.json()["is_mock"] is False
+
+
+def test_real_body_identifies_demo_after_tool_failure(client, monkeypatch):
+    monkeypatch.setitem(config.MODE, "body", "real")
+    monkeypatch.setitem(registry.MODES, "body", "real")
+    monkeypatch.setitem(registry.FUNCS, "body", lambda *_: {
+        "model_path": str(config.MOCK_MODEL_DIR / "body.glb"),
+        "measurements": {"height": 175.0},
+        "source": "prebaked", "is_mock": False,
+        "fallback_reason": "tool_python_missing",
+    })
+    response = client.post("/api/body", files={"photo": ("person.png", img(), "image/png")})
+    assert response.status_code == 200
+    assert response.json()["is_mock"] is True
+    assert response.json()["source"] == "prebaked"
+    assert response.json()["fallback_reason"] == "tool_python_missing"
+    assert uploads_left() == []
 
 
 def test_garment_catalog_not_found(client):

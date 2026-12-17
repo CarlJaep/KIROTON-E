@@ -16,13 +16,13 @@ The Vite dev server proxies `/api` and `/static` to port 8000. CORS also allows 
 ## Environment (root `.env`)
 | Variable | Default | Meaning |
 |---|---|---|
-| `FITMIRROR_BODY` / `_GARMENT` / `_RECOMMEND` | `mock` | `mock` or `real`, independent per module |
+| `FITMIRROR_BODY` / `_GARMENT` / `_RECOMMEND` | `real` / `real` / `mock` | `mock` or `real`, independent per module |
 | `FITMIRROR_HOST`, `FITMIRROR_PORT` | `127.0.0.1`, `8000` | used by `run.py` |
 | `FITMIRROR_TMP_DIR` | `backend/storage/tmp` | per-client temp files, wiped at server start |
 | `FITMIRROR_MAX_UPLOAD_MB` | `10` | upload limit (optional) |
 | `FITMIRROR_CORS_ORIGINS` | localhost 5173/3000 | comma separated (optional) |
 
-If `real` is set but the module cannot be imported, that module falls back to the mock and `/api/health` shows `mock`.
+If `real` is set but the module cannot be imported, `/api/health` shows `mock`. A failed real garment request returns `garment_generation_failed` instead of displaying the demo T-shirt as a generated result. Explicit mock mode remains available.
 
 ## Module interfaces (called only through these)
 | Mode `real` imports | Signature |
@@ -32,7 +32,7 @@ If `real` is set but the module cannot be imported, that module falls back to th
 | `ai.recommendation.recommend_clothes` | `(preferences: dict, top_k: int = 5) -> list[dict]` with `id, name, category, image_path, rank, match_score, component_scores, reasons` |
 
 Errors: raise any exception with `.code` and `.message`. These codes become 4xx: `height_out_of_range`, `no_person`, `multiple_persons`, `unsupported_category`, `size_out_of_range` (422), `insufficient_input`, `invalid_image` (400). Anything else becomes 502 `module_error` (details are never sent to the client).
-If the body function accepts an `output_dir` keyword (M4 adapter does), the backend passes `FITMIRROR_TMP_DIR/{client_id}/gen` and deletes it after the model is copied, so photo-derived masks and landmarks never persist.
+The body and garment adapters receive unique per-request generation directories when supported. These directories are deleted after the model is copied, so photo-derived masks and landmarks never persist.
 A returned `model_path` must be an existing `.glb`; the backend copies it into `FITMIRROR_TMP_DIR/{client_id}/models/` and serves it.
 
 ## Error format (all errors)
@@ -64,13 +64,13 @@ Returns a JSON array. Uses `data/clothes/catalog.json` when present, otherwise a
 ```
 
 ### POST /api/body  (multipart/form-data)
-Fields: `photo` (optional file; omit for the standard avatar), `height` (optional, **meters** 1.45~2.05), `client_id` (optional).
+Fields: `photo` (optional frontal full-body file; omit for the standard avatar), `height` (optional, **meters** 1.45~2.05), `client_id` (optional). Add `side_photos` up to twice and `back_photo` once to use additional views of the same person.
 ```json
 {"model_url":"/static/mock/body.glb",
  "measurements":{"height":175.0,"shoulder_width":43.8,"chest":96.3,"torso_length":62.1},
  "source":"prebaked","elapsed_ms":5,"is_mock":true,"client_id":"9f3c...","fallback_reason":null}
 ```
-`measurements` values other than `height` can be `null` (the 3D tool only measures height). `fallback_reason` is a code only (e.g. `tool_python_missing`, `blender_not_found`, `tool_timeout`, `tool_failed`); details are dropped because they may contain tool output.
+`measurements` are approximate; torso dimensions use the fitted silhouette where available. `fallback_reason` is a code only (e.g. `tool_python_missing`, `blender_not_found`, `tool_timeout`, `tool_failed`); details are dropped because they may contain tool output.
 The photo is deleted when processing ends, on success and on failure. `client_id` is generated when not sent; pass it back to `/api/reset`.
 
 ### POST /api/garment
@@ -78,9 +78,9 @@ Catalog: `application/json`
 ```json
 {"catalog_id":"ts_001"}
 ```
-Upload: `multipart/form-data` with `image` (file), `size_chart` (optional JSON string, cm, e.g. `{"total_length":70}`), `client_id` (optional).
+Upload: `multipart/form-data` with `image` (file) or `catalog_id`, `size_chart` (optional JSON string, cm, e.g. `{"total_length":70}`), `client_id` (optional). For a personalized fit, send the same `body_photo`, `side_photos`, `back_photo`, and `height` used in the body request. The garment is generated on that same body geometry.
 ```json
-{"model_url":"/static/mock/tshirt.glb","size_source":"chart","preview_url":"/static/clothes/ts_001.jpg","elapsed_ms":5,"is_mock":true}
+{"model_url":"/static/mock/tshirt.glb","size_source":"chart","preview_url":"/static/clothes/ts_001.jpg","elapsed_ms":5,"is_mock":true,"source":"prebaked","fallback_reason":null}
 ```
 
 ### POST /api/recommend  (application/json)

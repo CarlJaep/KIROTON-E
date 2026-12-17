@@ -24,6 +24,10 @@ def png():
 @pytest.fixture()
 def tmp_cfg(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "TMP_DIR", tmp_path / "tmp")
+    for name in config.MODE:
+        monkeypatch.setitem(config.MODE, name, "mock")
+        monkeypatch.setitem(registry.MODES, name, "mock")
+        monkeypatch.setitem(registry.FUNCS, name, registry._MOCK[name])
     return tmp_path
 
 
@@ -107,6 +111,37 @@ def test_real_path(real_mode):
 
         c.post("/api/reset", json={"client_id": "u1"})
         assert c.get(b["model_url"]).status_code == 404
+
+
+def test_multi_view_photo_reused_during_garment_generation(real_mode, monkeypatch, tmp_path):
+    seen = []
+    def body(p, h, *, side_image_paths, back_image_path, output_dir):
+        paths = [p, *side_image_paths, back_image_path]
+        assert h == 1.75 and len(paths) == 4 and all(Path(path).is_file() for path in paths)
+        seen.extend(paths)
+        model = tmp_path / "multi-body.glb"
+        model.write_bytes(b"glTFbody")
+        return {"model_path": str(model), "measurements": {"height": 175.0}, "source": "generated", "is_mock": False}
+
+    def garment(p, chart, *, person_image_path, height_m, side_image_paths, back_image_path, output_dir):
+        paths = [person_image_path, *side_image_paths, back_image_path, p]
+        assert height_m == 1.75 and len(paths) == 5 and all(Path(path).is_file() for path in paths)
+        seen.extend(paths)
+        model = tmp_path / "multi-shirt.glb"
+        model.write_bytes(b"glTFshirt")
+        return {"model_path": str(model), "source": "generated", "is_mock": False}
+
+    monkeypatch.setitem(registry.FUNCS, "body", body)
+    monkeypatch.setitem(registry.FUNCS, "garment", garment)
+    file = ("view.png", png(), "image/png")
+    views = [("side_photos", file), ("side_photos", file), ("back_photo", file)]
+    data = {"height": "1.75", "client_id": "multi"}
+    with TestClient(app) as c:
+        b = c.post("/api/body", files=[("photo", file), *views], data=data)
+        g = c.post("/api/garment", files=[("image", file), ("body_photo", file), *views], data=data)
+        assert b.status_code == g.status_code == 200
+        assert g.json()["source"] == "generated" and not g.json()["is_mock"]
+        assert len(seen) == 9 and all(not Path(path).exists() for path in seen)
 
 
 def test_real_module_returns_missing_file(real_mode, monkeypatch):

@@ -9,7 +9,7 @@ FitMirror는 사용자의 전신 사진으로 3D 인체 모델을 만들고, 반
 ### 설계 원칙
 
 - 5명이 **3시간 이내**에 통합하는 것을 최우선으로 한다. 기능과 테스트를 최소화하고 실제 작동과 모듈 통합을 우선한다.
-- 무거운 3D 생성은 **사전 생성(pre-bake)**으로 옮긴다. 시연 중 실시간 생성은 사용자 인체 모델 하나로 제한하고, 실패 시 사전 생성 GLB로 폴백한다.
+- 명시적 데모 모드에는 사전 생성 GLB를 사용한다. 실제 모드에서는 인체와 의류를 같은 사진 기반 체형으로 생성하고 실패 원인을 표시한다.
 - 각 모듈(body/garment/recommend)은 Mock/Real을 **독립 환경변수**로 교체한다. Frontend는 Mock API만으로 전체 화면을 완성할 수 있다.
 - Backend는 `.glb`를 정적 경로로 제공하고, Frontend의 Three.js 뷰어가 직접 렌더링한다. 서버는 3D 렌더링을 하지 않는다.
 
@@ -221,8 +221,8 @@ graph TD
 |---|---|---|---|---|
 | GET | `/api/health` | M3 | - | `{status, providers:{body,garment,recommend:"mock"|"real"}}` |
 | GET | `/api/clothes?category=` | M3/M1 | query | `[Clothing]` |
-| POST | `/api/body` | M3/M4 | multipart `photo?` + `height?` | `BodyResponse` |
-| POST | `/api/garment` | M3/M5 | `{catalog_id}` 또는 multipart `image` + `size_chart?` | `GarmentResponse` |
+| POST | `/api/body` | M3/M4 | multipart `photo?`, `side_photos?` (최대 2), `back_photo?`, `height?` | `BodyResponse` |
+| POST | `/api/garment` | M3/M5 | `{catalog_id}` 또는 multipart `image` / `catalog_id`, `size_chart?`, `body_photo?`, `side_photos?`, `back_photo?`, `height?` | `GarmentResponse` |
 | POST | `/api/recommend` | M3/M1 | `Preferences` | `{items:[Recommendation], is_mock}` |
 | POST | `/api/reset` | M3 | `{client_id}` | `{deleted:true}` |
 | GET | `/static/{path}` | M3 | - | `.glb` / 이미지 바이너리 |
@@ -241,7 +241,7 @@ Avatar 전용 API는 두지 않는다. Frontend가 `.glb`를 직접 렌더링한
 
 // POST /api/garment {"catalog_id":"ts_001"} -> 200
 { "model_url":"/static/garments/ts_001.glb",
-  "size_source":"chart","is_mock":false }
+  "size_source":"chart","is_mock":false,"source":"catalog","fallback_reason":null }
 
 // POST /api/recommend  (preferences with height) -> 200
 { "items":[
@@ -257,7 +257,7 @@ Avatar 전용 API는 두지 않는다. Frontend가 `.glb`를 직접 렌더링한
 
 ### 비동기 처리 방식
 
-3시간 일정상 메시지 큐를 쓰지 않는다. `POST /api/body`는 동기 처리하되 Frontend가 경과 시간을 표시한다(Req 4.2). 카탈로그 의류는 사전 생성되어 `/api/garment`의 `catalog_id` 경로가 즉시 반환된다. 사용자 업로드 의류만 동기 생성한다. Blender 생성이 느리면 Adapter가 사전 생성 GLB로 폴백한다(Req 2.6).
+3시간 일정상 메시지 큐를 쓰지 않는다. `POST /api/body`와 맞춤 의류 요청은 동기 처리하며 Frontend가 경과 시간을 표시한다. 정면과 선택적인 양측면·후면으로 체형을 추정하고, 의류 요청에도 같은 인체 사진과 키를 전달해 동일한 메시 기반으로 착용시킨다. 인체/의류 사진 및 중간 분석 파일은 각 요청 뒤 삭제한다. 실제 의류 생성 실패 시 502 `garment_generation_failed`를 반환하며 명시적 데모 모드에서는 사전 생성 GLB를 사용한다. 인체 폴백은 `source`와 `fallback_reason`으로 표시한다.
 
 ## Data Models
 
@@ -321,14 +321,14 @@ sequenceDiagram
   participant GAR as Garment(prebaked)
   U->>FE: 사진(+키) 업로드, 의류 선택
   U->>FE: 착장 확인해 보기
-  FE->>BE: POST /api/body (photo, height)
+  FE->>BE: POST /api/body (photo, side_photos, back_photo, height)
   BE->>BODY: generate_body_model(path, height)
   BODY->>TOOL: generate.py --person --height --output
   TOOL-->>BODY: body.glb + 치수 (미터 glTF)
   BODY-->>BE: model_url + measurements(cm)
   BE-->>FE: model_url + measurements
-  FE->>BE: POST /api/garment {catalog_id}
-  BE->>GAR: 사전 생성 tshirt.glb 조회
+  FE->>BE: POST /api/garment (image/catalog_id, 같은 인체 사진, height)
+  BE->>GAR: 사진 기반 3D 의류 생성 및 인체 맞춤
   GAR-->>BE: model_url
   BE-->>FE: model_url
   FE->>FE: body.glb+tshirt.glb 같은 원점 로드·렌더링

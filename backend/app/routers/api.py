@@ -3,6 +3,7 @@ import json
 import logging
 import shutil
 import time
+import uuid
 from pathlib import Path
 from typing import Optional
 
@@ -30,12 +31,45 @@ def _call(name: str, *args):
     return registry.FUNCS[name](*args)
 
 
-def _call_body(photo_path: str | None, height: float | None, gen_dir: Path):
+def _call_body(photo_path: str | None, height: float | None, gen_dir: Path, sides=(), back=None):
     """Passes output_dir (M4 adapter) so intermediate files stay inside the client's temp dir."""
     fn = registry.FUNCS["body"]
-    if "output_dir" in inspect.signature(fn).parameters:
-        return fn(photo_path, height, output_dir=str(gen_dir))
-    return fn(photo_path, height)
+    parameters = inspect.signature(fn).parameters
+    kwargs = {}
+    if "output_dir" in parameters:
+        kwargs["output_dir"] = str(gen_dir)
+    if "side_image_paths" in parameters:
+        kwargs.update(side_image_paths=sides, back_image_path=back)
+    if "mode" in parameters:
+        kwargs["mode"] = registry.MODES["body"]
+    return fn(photo_path, height, **kwargs)
+
+
+def _call_garment(image_path, chart, gen_dir, photo_path=None, height=None, sides=(), back=None):
+    fn = registry.FUNCS["garment"]
+    parameters = inspect.signature(fn).parameters
+    kwargs = {}
+    if "output_dir" in parameters:
+        kwargs["output_dir"] = str(gen_dir)
+    if "person_image_path" in parameters:
+        kwargs.update(person_image_path=photo_path, height_m=height, side_image_paths=sides, back_image_path=back)
+    if "mode" in parameters:
+        kwargs["mode"] = registry.MODES["garment"]
+    return fn(image_path, chart, **kwargs)
+
+
+async def _save_views(cid, paths, photo, sides, back):
+    if len(sides) > 2 or ((sides or back) and not photo):
+        raise ApiError(422, "invalid_request", "정면 사진과 함께 측면 사진 최대 두 장·후면 사진 한 장을 올려 주세요.")
+    async def save(file, label):
+        if file is None:
+            return None
+        if not hasattr(file, "read"):
+            raise ApiError(422, "invalid_request", f"{label}: 이미지 파일이 필요합니다.")
+        path = await storage.save_upload(file, label, cid)
+        paths.append(path)
+        return str(path)
+    return (await save(photo, "photo"), [await save(side, "side_photo") for side in sides], await save(back, "back_photo"))
 
 
 def _reason_code(reason: str | None) -> str | None:
@@ -70,30 +104,34 @@ def clothes(category: Optional[str] = None):
 
 @router.post("/api/body", response_model=BodyResponse)
 async def body(photo: Optional[UploadFile] = File(None), height: Optional[float] = Form(None),
-               client_id: Optional[str] = Form(None)):
+               client_id: Optional[str] = Form(None), side_photos: Optional[list[UploadFile]] = File(None),
+               back_photo: Optional[UploadFile] = File(None)):
     """height: meters (1.45~2.05). photo omitted -> standard avatar."""
     cid = storage.valid_client_id(client_id)
     lo, hi = config.HEIGHT_RANGE_M
     if height is not None and not (lo <= height <= hi):
         raise ApiError(422, "height_out_of_range", f"키는 {lo}~{hi}m 범위여야 합니다.")
-    gen_dir = storage.client_dir(cid) / "gen"
+    gen_dir = storage.client_dir(cid) / f"gen-body-{uuid.uuid4().hex}"
     try:
         with storage.uploads_scope() as paths:  # photo deleted on success AND failure (Req 11.3)
-            photo_path = None
-            if photo is not None and photo.filename:
-                photo_path = await storage.save_upload(photo, "photo", cid)
-                paths.append(photo_path)
+            photo_path, sides, back = await _save_views(cid, paths, photo if photo and photo.filename else None,
+                                                       side_photos or [], back_photo)
             t0 = time.monotonic()
             try:
-                r = await run_in_threadpool(_call_body, str(photo_path) if photo_path else None, height, gen_dir)
+                r = await run_in_threadpool(_call_body, photo_path, height, gen_dir, sides, back)
             except Exception as e:
                 raise from_module_exception(e)
         try:
+            reason = _reason_code(r.get("fallback_reason"))
+            source = r.get("source", "generated")
+            is_mock = bool(r.get("is_mock")) or _is_mock("body") or source == "prebaked"
+            if photo_path and config.MODE["body"] == "real" and is_mock:
+                reason = reason or "body_provider_unavailable"
             url = _publish(r.get("model_path"), cid, "body")
-            return {"model_url": url, "measurements": r["measurements"], "source": r.get("source", "generated"),
+            return {"model_url": url, "measurements": r["measurements"], "source": source,
                     "elapsed_ms": int(r.get("elapsed_ms") or (time.monotonic() - t0) * 1000),
-                    "is_mock": bool(r.get("is_mock", _is_mock("body"))) or _is_mock("body"), "client_id": cid,
-                    "fallback_reason": _reason_code(r.get("fallback_reason"))}
+                    "is_mock": is_mock, "client_id": cid,
+                    "fallback_reason": reason}
         except ApiError:
             raise
         except (KeyError, TypeError, AttributeError):
@@ -123,18 +161,41 @@ async def garment(request: Request):
     if ctype.startswith("multipart/form-data"):
         form = await request.form()
         image = form.get("image")
-        if image is None or not hasattr(image, "read"):
+        catalog_id = form.get("catalog_id")
+        if not catalog_id and (image is None or not hasattr(image, "read")):
             raise ApiError(422, "invalid_request", "입력값이 올바르지 않습니다: image")
         cid = storage.valid_client_id(form.get("client_id"))
         chart = _parse_size_chart(form.get("size_chart"))
-        with storage.uploads_scope() as paths:
-            img_path = await storage.save_upload(image, "image", cid)
-            paths.append(img_path)
-            try:
-                r = await run_in_threadpool(_call, "garment", str(img_path), chart)
-            except Exception as e:
-                raise from_module_exception(e)
-        return _garment_response(r, cid, chart, None)
+        try:
+            height = float(form["height"]) if form.get("height") else None
+        except (TypeError, ValueError):
+            raise ApiError(422, "height_out_of_range", "키를 숫자로 입력해 주세요.")
+        if height is not None and not config.HEIGHT_RANGE_M[0] <= height <= config.HEIGHT_RANGE_M[1]:
+            raise ApiError(422, "height_out_of_range", "키는 1.45~2.05m 범위여야 합니다.")
+        preview = None
+        if catalog_id:
+            item = catalog.find(str(catalog_id))
+            if item is None:
+                raise ApiError(404, "catalog_not_found", "해당 의류를 찾을 수 없습니다.")
+            chart = item.get("size_chart") or chart
+            preview = catalog.image_url(item.get("image_path"))
+        gen_dir = storage.client_dir(cid) / f"gen-garment-{uuid.uuid4().hex}"
+        try:
+            with storage.uploads_scope() as paths:
+                if catalog_id:
+                    img_path = str(config.ROOT_DIR / item["image_path"]) if item.get("image_path") else ""
+                else:
+                    img_path = await storage.save_upload(image, "image", cid)
+                    paths.append(img_path)
+                photo_path, sides, back = await _save_views(cid, paths, form.get("body_photo"),
+                                                           form.getlist("side_photos"), form.get("back_photo"))
+                try:
+                    r = await run_in_threadpool(_call_garment, str(img_path), chart, gen_dir, photo_path, height, sides, back)
+                except Exception as e:
+                    raise from_module_exception(e)
+            return _garment_response(r, cid, chart, preview)
+        finally:
+            shutil.rmtree(gen_dir, ignore_errors=True)
 
     try:
         req = GarmentRequest.model_validate(await request.json())
@@ -149,22 +210,33 @@ async def garment(request: Request):
     glb = (config.ROOT_DIR / glb) if glb and not glb.is_absolute() else glb
     if glb and glb.is_file() and not _is_mock("garment"):
         return {"model_url": f"/static/garments/{glb.name}", "size_source": "chart" if chart else "default",
-                "preview_url": preview, "is_mock": False}
+                "preview_url": preview, "is_mock": False, "source": "catalog"}
     cid = storage.valid_client_id(req.client_id)
     image_path = str(config.ROOT_DIR / item["image_path"]) if item.get("image_path") else ""
+    gen_dir = storage.client_dir(cid) / f"gen-garment-{uuid.uuid4().hex}"
     try:
-        r = await run_in_threadpool(_call, "garment", image_path, chart)
-    except Exception as e:
-        raise from_module_exception(e)
-    return _garment_response(r, cid, chart, preview)
+        try:
+            r = await run_in_threadpool(_call_garment, image_path, chart, gen_dir)
+        except Exception as e:
+            raise from_module_exception(e)
+        return _garment_response(r, cid, chart, preview)
+    finally:
+        shutil.rmtree(gen_dir, ignore_errors=True)
 
 
 def _garment_response(r: dict, cid: str, chart: Optional[dict], preview: Optional[str]) -> dict:
     try:
+        is_mock = bool(r.get("is_mock")) or _is_mock("garment")
+        source = r.get("source") or ("prebaked" if is_mock else "generated")
+        is_mock = is_mock or source == "prebaked"
+        reason = _reason_code(r.get("fallback_reason"))
+        if config.MODE["garment"] == "real" and is_mock:
+            reason = reason or "garment_provider_unavailable"
+            raise ApiError(502, "garment_generation_failed", f"의류 모델을 생성하지 못했습니다. ({reason})")
         return {"model_url": _publish(r.get("model_path"), cid, "garment"),
                 "size_source": r.get("size_source") or ("chart" if chart else "default"),
                 "preview_url": preview, "elapsed_ms": r.get("elapsed_ms"),
-                "is_mock": bool(r.get("is_mock", _is_mock("garment"))) or _is_mock("garment")}
+                "is_mock": is_mock, "source": source, "fallback_reason": reason}
     except (KeyError, TypeError, AttributeError):
         raise ApiError(502, "module_error", "의류 모델 결과 형식이 올바르지 않습니다.")
 

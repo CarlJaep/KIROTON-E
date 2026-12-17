@@ -26,14 +26,14 @@ def _path(value: str) -> Path:
     return p if p.is_absolute() else ROOT_DIR / p
 
 
-def _mode(name: str) -> str:
-    v = os.getenv(name, "mock").strip().lower()
-    return v if v in ("mock", "real") else "mock"
+def _mode(name: str, default="mock") -> str:
+    v = os.getenv(name, default).strip().lower()
+    return v if v in ("mock", "real") else default
 
 
 MODE = {
-    "body": _mode("FITMIRROR_BODY"),
-    "garment": _mode("FITMIRROR_GARMENT"),
+    "body": _mode("FITMIRROR_BODY", "real"),
+    "garment": _mode("FITMIRROR_GARMENT", "real"),
     "recommend": _mode("FITMIRROR_RECOMMEND"),
 }
 HOST = os.getenv("FITMIRROR_HOST", "127.0.0.1")

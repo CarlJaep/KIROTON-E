@@ -32,7 +32,7 @@ def generate_garment_model(clothing_image_path: str, size_chart: dict | None) ->
     return {
         "model_path": str(config.MOCK_MODEL_DIR / "tshirt.glb"),
         "size_source": "chart" if total is not None else "default",
-        "elapsed_ms": 5, "is_mock": True,
+        "source": "prebaked", "elapsed_ms": 5, "is_mock": True,
     }
 
 

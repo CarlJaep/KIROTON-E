@@ -43,6 +43,8 @@ def arguments():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sample", action="store_true", help="Download and use the public reference photos")
     parser.add_argument("--person", type=Path, help="Front-facing photograph of a person; omit for the standard adult male")
+    parser.add_argument("--side", type=Path, action="append", default=[], help="Side photograph of the same person (repeat for both sides)")
+    parser.add_argument("--back", type=Path, help="Back-facing photograph of the same person")
     parser.add_argument("--shirt", type=Path, help="Basic short-sleeved T-shirt photograph or transparent PNG")
     parser.add_argument("--mask", type=Path, help="Optional white-foreground/black-background shirt mask")
     parser.add_argument("--height", type=float, help="Body height in metres; default assumption 1.75")
@@ -53,8 +55,10 @@ def arguments():
     parser.add_argument("--output", type=Path, required=True, help="New output directory containing the GLBs and reports")
     parser.add_argument("--preview", action="store_true", help="Also render front, angled and back previews with Blender")
     args = parser.parse_args()
-    if args.sample and (args.person or args.shirt or args.mask):
-        parser.error("--sample cannot be combined with --person, --shirt or --mask")
+    if args.sample and (args.person or args.shirt or args.mask or args.side or args.back):
+        parser.error("--sample cannot be combined with custom photographs or mask")
+    if (args.side or args.back) and not args.person:
+        parser.error("--side and --back require a front photograph via --person")
     if not args.sample and args.shirt is None:
         parser.error("Provide --shirt or --sample")
     return parser, args
@@ -76,7 +80,7 @@ def run(args):
     else:
         person, shirt = args.person, args.shirt
         person_reference, shirt_reference = "user-provided photo", "user-provided photo"
-        for path in (person, shirt, args.mask):
+        for path in (person, shirt, args.mask, *args.side, args.back):
             if path is not None and not path.is_file():
                 raise FileNotFoundError(path)
     asset_path = geometry(args.cache.resolve())
@@ -86,7 +90,8 @@ def run(args):
     analysis.mkdir()
     image_profile = analyze_shirt(shirt, args.mask, analysis, shirt_length,
                                   args.shirt_length is None, shirt_reference)
-    person_profile = analyze_person(person, pose_model, height, args.height is None, person_reference)
+    person_profile = analyze_person(person, pose_model, height, args.height is None, person_reference,
+                                    side_images=args.side, back_image=args.back)
     write_profile(analysis, "shirt-profile.json", image_profile)
     write_profile(analysis, "person-profile.json", person_profile)
     command = [blender, "-b", "--factory-startup", "--python-exit-code", "1",

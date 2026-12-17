@@ -1,5 +1,5 @@
 ﻿// 환경 설정. Mock/Real 전환과 Backend URL 은 여기서만 읽는다.
-export const USE_MOCK = import.meta.env.VITE_USE_MOCK !== 'false'
+export const USE_MOCK = import.meta.env.VITE_USE_MOCK === 'true'
 export const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '')
 
 // Backend 가 돌려준 상대 경로(/static/...)는 API_BASE 를 붙이고,

@@ -39,6 +39,8 @@ export const mockApi = {
       modelUrl: '/mock/tshirt.glb',
       sizeSource: garment.kind === 'catalog' ? 'chart' : 'default',
       previewUrl: null,
+      source: 'prebaked',
+      fallbackReason: null,
       isMock: true,
     }
   },

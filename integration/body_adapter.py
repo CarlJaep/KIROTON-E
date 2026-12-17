@@ -19,6 +19,7 @@ Optional environment variables:
 from __future__ import annotations
 
 import json
+import math
 import os
 import struct
 import subprocess
@@ -67,6 +68,8 @@ class BodyError(Exception):
 def generate_body_model(person_image_path: str | None = None,
                         height_m: float | None = None,
                         *,
+                        side_image_paths: tuple[str, ...] = (),
+                        back_image_path: str | None = None,
                         output_dir: str | os.PathLike | None = None,
                         shirt_image_path: str | os.PathLike | None = None,
                         mode: str | None = None) -> dict:
@@ -87,6 +90,10 @@ def generate_body_model(person_image_path: str | None = None,
     started = time.monotonic()
     height_m = _validate_height(height_m)
     person = _validate_image(person_image_path, "person")
+    sides = [_validate_image(path, "side") for path in side_image_paths]
+    back = _validate_image(back_image_path, "back")
+    if (sides or back) and person is None:
+        raise BodyError("invalid_image", "정면 사진과 함께 측면·후면 사진을 올려 주세요.")
     mode = (mode or os.environ.get("FITMIRROR_BODY", "mock")).strip().lower()
     if mode not in ("mock", "real"):
         raise ValueError(f"FITMIRROR_BODY must be 'mock' or 'real', not {mode!r}")
@@ -95,12 +102,12 @@ def generate_body_model(person_image_path: str | None = None,
 
     python = _tool_python()
     if python is None:
-        return _prebaked(started, is_mock=False, reason="tool_python_missing")
+        return _prebaked(started, is_mock=True, reason="tool_python_missing")
     try:
         shirt = (_validate_image(shirt_image_path, "shirt")
                  or _reference_shirt(python))
     except (OSError, subprocess.SubprocessError) as error:
-        return _prebaked(started, is_mock=False,
+        return _prebaked(started, is_mock=True,
                          reason=f"reference_shirt_unavailable: {_short(error)}")
 
     root = Path(output_dir) if output_dir else DEFAULT_OUTPUT_ROOT
@@ -110,6 +117,10 @@ def generate_body_model(person_image_path: str | None = None,
                "--shirt", str(shirt), "--output", str(run_dir)]
     if person is not None:
         command += ["--person", str(person)]
+    for side in sides:
+        command += ["--side", str(side)]
+    if back is not None:
+        command += ["--back", str(back)]
     if height_m is not None:
         command += ["--height", f"{height_m:.4f}"]
     try:
@@ -118,9 +129,9 @@ def generate_body_model(person_image_path: str | None = None,
                                    text=True, encoding="utf-8", errors="replace",
                                    timeout=_timeout())
     except subprocess.TimeoutExpired:
-        return _prebaked(started, is_mock=False, reason="tool_timeout")
+        return _prebaked(started, is_mock=True, reason="tool_timeout")
     except OSError as error:
-        return _prebaked(started, is_mock=False, reason=f"tool_not_runnable: {_short(error)}")
+        return _prebaked(started, is_mock=True, reason=f"tool_not_runnable: {_short(error)}")
 
     output = f"{completed.stdout}\n{completed.stderr}"
     body = run_dir / "body.glb"
@@ -132,7 +143,7 @@ def generate_body_model(person_image_path: str | None = None,
             reason = "blender_not_found"
         else:
             reason = f"tool_failed: {_last_line(output)}"
-        return _prebaked(started, is_mock=False, reason=reason)
+        return _prebaked(started, is_mock=True, reason=reason)
 
     return {
         "model_path": str(body),
@@ -211,10 +222,8 @@ def _prebaked(started, *, is_mock, reason):
 def _measurements(glb, verification_json):
     """Height (cm) from the tool's verification report, else from GLB bounds.
 
-    The tool does not output shoulder width, chest or torso length in metres
-    (it only stores ratios). The Spec requires floats, so those three are
-    estimated from height with ``ESTIMATE_RATIOS``; results carry
-    ``measurements_estimated: True``.
+    Uses the fitted silhouette when available. Unmeasured fields retain
+    height-based estimates; results carry ``measurements_estimated: True``.
     """
     height = None
     if verification_json is not None and verification_json.is_file():
@@ -226,6 +235,18 @@ def _measurements(glb, verification_json):
     result = {"height": round(height_cm, 1)}
     for name, ratio in ESTIMATE_RATIOS.items():
         result[name] = round(height_cm * ratio, 1)
+    if verification_json is not None:
+        fit_path = verification_json.parent / "fit-report.json"
+        if fit_path.is_file():
+            fit = json.loads(fit_path.read_text(encoding="utf-8"))
+            chest = fit.get("estimated_torso_sections", {}).get("chest")
+            if chest:
+                a = chest["estimated_width_m"] / 2
+                b = chest["estimated_depth_m"] / 2
+                # Ramanujan ellipse perimeter approximation, in centimeters.
+                result["chest"] = round(100 * math.pi * (3 * (a + b) - math.sqrt((3 * a + b) * (a + 3 * b))), 1)
+                # Base template has a shoulder-joint span of about 21.6% of height.
+                result["shoulder_width"] = round(height_cm * .216 * fit.get("shoulder_factor", 1), 1)
     return result
 
 

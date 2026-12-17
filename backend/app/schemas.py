@@ -69,6 +69,8 @@ class GarmentResponse(BaseModel):
     preview_url: Optional[str] = None
     elapsed_ms: Optional[int] = None
     is_mock: bool
+    source: Literal["generated", "prebaked", "catalog"]
+    fallback_reason: Optional[str] = None
 
 
 class Preferences(BaseModel):
