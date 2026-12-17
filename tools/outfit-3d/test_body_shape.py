@@ -66,6 +66,15 @@ class BodyShapeTests(unittest.TestCase):
         self.assertAlmostEqual(side["sections"]["chest"]["diameter_ratio"],
                                112/520, delta=.015)
 
+    def test_joint_ratios_follow_photographed_proportions(self):
+        measured, error = self._measure(152)
+        self.assertIsNone(error)
+        joints = measured["joints"]
+        self.assertAlmostEqual(joints["hip_height_fraction"], 259 / 520, delta=.01)
+        self.assertAlmostEqual(joints["knee_height_fraction"], 129 / 520, delta=.01)
+        self.assertAlmostEqual(joints["shoulder_span_fraction"], 100 / 520, delta=.01)
+        self.assertAlmostEqual(joints["ankle_span_fraction"], 60 / 520, delta=.01)
+
     def test_cropped_subject_does_not_supply_standing_proportions(self):
         measured, error = self._measure(152, cropped=True)
         self.assertIsNone(measured)

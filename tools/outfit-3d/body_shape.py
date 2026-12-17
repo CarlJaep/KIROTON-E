@@ -9,8 +9,10 @@ from PIL import Image, ImageOps
 # below the upper arms in a relaxed T/A pose; the last is over the hip joint.
 SECTION_POSITIONS = {
     "chest": .40,
+    "ribcage": .50,
     "waist": .60,
     "abdomen": .75,
+    "lower_abdomen": .90,
     "hip": 1.05,
 }
 
@@ -112,14 +114,14 @@ def _limb_width(mask, points, a, b, standing_height, section, bounds):
     return _median(widths) if len(widths) >= 2 else None
 
 
-def _joined_thigh_width(mask, points, standing_height):
-    """Estimate mean thigh diameter when the two legs touch in projection."""
-    if points[[23, 24, 25, 26], 2].min() < .65:
+def _joined_leg_width(mask, points, standing_height, start_pair, end_pair, position, bounds):
+    """Estimate mean leg diameter when the two legs touch in projection."""
+    if points[[*start_pair, *end_pair], 2].min() < .65:
         return None
-    hips, knees = points[[23, 24], :2], points[[25, 26], :2]
+    starts, ends = points[list(start_pair), :2], points[list(end_pair), :2]
     widths = []
-    for position in (.42, .48, .54):
-        legs = hips + (knees - hips) * position
+    for fraction in (position - .05, position, position + .05):
+        legs = starts + (ends - starts) * fraction
         separation = abs(legs[0, 0] - legs[1, 0])
         if (separation < standing_height * .05
                 or abs(legs[0, 1] - legs[1, 1]) > standing_height * .04):
@@ -130,7 +132,7 @@ def _joined_thigh_width(mask, points, standing_height):
             continue
         combined = span[1] - span[0]
         ratio = combined / (2 * standing_height)
-        if 1.25 <= combined / separation <= 2.8 and .045 <= ratio <= .17:
+        if 1.25 <= combined / separation <= 2.8 and bounds[0] <= ratio <= bounds[1]:
             widths.append(ratio)
     return _median(widths) if len(widths) >= 2 else None
 
@@ -176,6 +178,52 @@ def _head_dimensions(mask, top, shoulder, standing_height, side):
     return result
 
 
+def _joint_proportions(points, floor, standing_height, side):
+    proportions = {}
+    joints = {"shoulder": (11, 12), "hip": (23, 24),
+              "knee": (25, 26), "ankle": (27, 28)}
+    for name, pair in joints.items():
+        landmarks = points[list(pair)]
+        if landmarks[:, 2].min() < .60:
+            continue
+        level = (floor - landmarks[:, 1].mean()) / standing_height
+        if 0 < level < 1:
+            proportions[f"{name}_height_fraction"] = float(level)
+        if not side:
+            separation = abs(landmarks[0, 0] - landmarks[1, 0]) / standing_height
+            proportions[f"{name}_span_fraction"] = float(separation)
+    return proportions
+
+
+def _side_center_reference(mask, points, hip, standing_height):
+    nose = points[0]
+    ears = points[[7, 8]]
+    visible = ears[ears[:, 2] > .50]
+    if not len(visible) or nose[2] < .55:
+        return None
+    direction = nose[0] - visible[:, 0].mean()
+    if abs(direction) < standing_height * .012:
+        return None
+    span = _row_span(mask, round(hip[1]), hip[0])
+    if span is None:
+        return None
+    return np.sign(direction), (span[0] + span[1]) / 2
+
+
+def _side_leg_width(mask, points, a, b, standing_height, position):
+    if points[[*a, *b], 2].min() < .55:
+        return None
+    center = points[list(a), :2].mean(axis=0) * (1 - position) + points[list(b), :2].mean(axis=0) * position
+    values = []
+    for row in range(round(center[1] - standing_height * .008), round(center[1] + standing_height * .008) + 1):
+        span = _row_span(mask, row, center[0])
+        if span:
+            ratio = (span[1] - span[0]) / standing_height
+            if .025 <= ratio <= .20:
+                values.append(ratio)
+    return _median(values) if len(values) >= 3 else None
+
+
 def _measure_view(path, detector, mp, side):
     with Image.open(path) as source:
         image = ImageOps.exif_transpose(source).convert("RGB")
@@ -216,11 +264,12 @@ def _measure_view(path, detector, mp, side):
         return None, "Front/back photo is too oblique for a reliable width projection"
 
     sections = {}
+    side_reference = _side_center_reference(mask, points, hip, standing_height) if side else None
     half_band = max(2, round(torso_height * .025))
     maximum_width = .36 if side else max(.37, shoulder_span * 1.65)
     for name, position in SECTION_POSITIONS.items():
         center = shoulder + (hip - shoulder) * position
-        widths = []
+        widths, center_offsets = [], []
         for y in range(round(center[1]) - half_band, round(center[1]) + half_band + 1):
             span = _row_span(mask, y, center[0])
             if span is None:
@@ -230,20 +279,30 @@ def _measure_view(path, detector, mp, side):
             ratio = (span[1] - span[0]) / standing_height
             if .08 <= ratio <= maximum_width:
                 widths.append(ratio)
+                if side_reference is not None:
+                    sign, hip_center = side_reference
+                    center_offsets.append(sign * ((span[0] + span[1]) / 2 - hip_center) / standing_height)
         if len(widths) >= half_band + 1:
             sections[name] = {
                 "height_ratio": float((floor - center[1]) / standing_height),
                 "diameter_ratio": _median(widths),
             }
+            if center_offsets:
+                sections[name]["sagittal_center_offset"] = _median(center_offsets)
 
     limbs = {}
     if not side:
         for name, pairs, fraction, bounds in (
             ("upper_arm_width_fraction", ((11, 13), (12, 14)), .60, (.025, .13)),
+            ("forearm_width_fraction", ((13, 15), (14, 16)), .45, (.018, .10)),
             ("thigh_width_fraction", ((23, 25), (24, 26)), .48, (.045, .17)),
+            ("knee_width_fraction", ((25, 27), (26, 28)), .10, (.022, .13)),
+            ("calf_width_fraction", ((25, 27), (26, 28)), .45, (.022, .12)),
+            ("ankle_width_fraction", ((25, 27), (26, 28)), .82, (.018, .10)),
         ):
-            if name == "thigh_width_fraction":
-                joined = _joined_thigh_width(mask, points, standing_height)
+            if name in ("thigh_width_fraction", "knee_width_fraction", "calf_width_fraction", "ankle_width_fraction"):
+                joined = _joined_leg_width(mask, points, standing_height,
+                                           (pairs[0][0], pairs[1][0]), (pairs[0][1], pairs[1][1]), fraction, bounds)
                 if joined is not None:
                     limbs[name] = joined
                     continue
@@ -252,6 +311,15 @@ def _measure_view(path, detector, mp, side):
             values = [value for value in samples if value is not None]
             if values:
                 limbs[name] = _median(values)
+    else:
+        for name, a, b, position in (
+            ("thigh_depth_fraction", (23, 24), (25, 26), .42),
+            ("knee_depth_fraction", (25, 26), (27, 28), .10),
+            ("calf_depth_fraction", (25, 26), (27, 28), .45),
+        ):
+            value = _side_leg_width(mask, points, a, b, standing_height, position)
+            if value is not None:
+                limbs[name] = value
 
     if not sections:
         return None, "No unoccluded torso sections could be measured"
@@ -259,6 +327,7 @@ def _measure_view(path, detector, mp, side):
         "sections": sections,
         "limbs": limbs,
         "head": _head_dimensions(mask, top, shoulder, standing_height, side),
+        "joints": _joint_proportions(points, floor, standing_height, side),
     }, None
 
 
@@ -305,6 +374,9 @@ def analyze_body_silhouette(front_image, model, height, *, side_images=(), back_
             "depth_ratio": _median(depths),
             "torso_position": position,
         }
+        offsets = [view["sagittal_center_offset"] for view in side if "sagittal_center_offset" in view]
+        if offsets:
+            sections[name]["sagittal_center_offset"] = _median(offsets)
         evidence[name] = {
             "width_views": len(widths),
             "depth_views": len(depths),
@@ -313,8 +385,10 @@ def analyze_body_silhouette(front_image, model, height, *, side_images=(), back_
         }
 
     limbs = {}
-    for name in ("upper_arm_width_fraction", "thigh_width_fraction"):
-        values = [view["limbs"][name] for view in frontal_views if name in view["limbs"]]
+    all_views = frontal_views + side_views
+    limb_names = {name for view in all_views for name in view["limbs"]}
+    for name in sorted(limb_names):
+        values = [view["limbs"][name] for view in all_views if name in view["limbs"]]
         if values:
             limbs[name] = _median(values)
 
@@ -325,10 +399,20 @@ def analyze_body_silhouette(front_image, model, height, *, side_images=(), back_
         if samples:
             head[name] = _median(samples)
 
+    joints = {}
+    for name in sorted({key for view in all_views for key in view["joints"]}):
+        # Frontal views give the most stable vertical landmark locations;
+        # side views are available as a fallback for occluded joints.
+        samples = [view["joints"][name] for view in frontal_views if name in view["joints"]]
+        if not samples:
+            samples = [view["joints"][name] for view in side_views if name in view["joints"]]
+        joints[name] = _median(samples)
+
     return {
         "silhouette_sections": sections,
         "silhouette_limb_ratios": limbs,
         "silhouette_head_ratios": head,
+        "silhouette_joint_ratios": joints,
         "silhouette_confidence": {
             "method": "Pose landmarks plus connected person silhouette",
             "standing_height_m": float(height),
