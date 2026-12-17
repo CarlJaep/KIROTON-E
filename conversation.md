@@ -28,3 +28,9 @@ body/garment 어댑터 반환에 is_mock 필드를 포함해 줘. Frontend가 "�
 전 팀 Python 3.12로 통일한다(검증 3.12.1). 3D 도구가 3.12를 요구한다. 다른 컴에서 받을 때 README의 "개발 환경"을 확인할 것.
 
 ---
+
+[Member 5] > 1, 3
+
+`integration/garment_adapter.py`(`generate_garment_model`)를 `feature/virtual-try-on`에 추가했다. 반환에 `is_mock`, `size_source`, `source`, `fallback_reason`을 포함한다. Backend registry가 이미 이 경로를 가리키므로 `FITMIRROR_GARMENT=real`이면 바로 연결된다(수정 불필요). 확인: backend tests 기본 모드 33 passed. real 모드에서는 `test_health`, `test_garment_catalog` 2개가 mock 값을 하드코딩해 실패한다(어댑터 오류 아님). M3: `GarmentResponse`에 `source`/`fallback_reason`을 전달할지 결정 부탁. 사전 생성 GLB가 없으면 real 모드에서 공용 `tshirt.glb`가 `is_mock:false`로 나간다. 카탈로그 이미지(`data/clothes/images/`)를 받으면 `integration/prebake_garments.py`로 생성하겠다. 이 PC에는 Python 3.12·Blender가 없어 실제 도구 실행은 아직 못 했다.
+
+---

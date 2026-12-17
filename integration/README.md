@@ -86,3 +86,44 @@ Blender 5.0이 PATH 또는 `C:\Program Files\Blender Foundation\Blender 5.0\`에
 - 여러 사람 검출(`multiple_persons`): 도구가 한 명만 검출하도록 설정되어 있어 구분할 수 없다.
 - 인체만 단독 생성: 도구가 항상 티셔츠도 함께 만든다. 셔츠 이미지가 없으면 도구의 공개 참고 셔츠 사진을 사용한다.
 - 리깅, 실시간 천 시뮬레이션, 반팔 티셔츠 외 의류.
+
+## Garment_Adapter (M5)
+
+| 파일 | 내용 |
+| --- | --- |
+| `garment_adapter.py` | `generate_garment_model()` — Spec Task 4.2(Mock), 7.1(Real) |
+| `prebake_garments.py` | 카탈로그 의류 GLB 사전 생성 — Task 7.2 |
+| `tests/test_garment_adapter.py` | Property 5(사이즈 매핑) + 예시 테스트 — Task 10.5 |
+
+```python
+from integration.garment_adapter import generate_garment_model, GarmentError
+
+r = generate_garment_model(image_path, {"total_length": 70})   # size_chart는 cm, 선택
+# r = {"model_path": ".../tshirt.glb", "size_source": "chart"|"default",
+#      "source": "generated"|"prebaked", "elapsed_ms": int, "is_mock": bool,
+#      "fallback_reason": None|"tool_python_missing"|"blender_not_found"|"tool_timeout"|"garment_image_missing"|"tool_failed: ..."}
+```
+
+- 모드: `FITMIRROR_GARMENT=mock|real`(기본 mock). Backend registry가 이미 이 모듈을 가리키므로 Backend 수정은 필요 없다.
+- 사이즈: `total_length`(cm, 48~80)를 `--shirt-length`(m, cm/100)로 전달한다. 범위 밖이면 `GarmentError('size_out_of_range')`. 없으면 도구 기본 0.64m, `size_source: "default"`.
+- 오류: `unsupported_category`(반팔 외, 도구가 실루엣을 거부한 경우 포함), `size_out_of_range`, `invalid_image`(배경 분리 실패 등). 그 외 도구 실패는 `models/outfit-v1/tshirt.glb`로 폴백한다.
+- 도구는 사람 사진 없이(`--person` 생략) 표준 인체로 실행하므로 사용자 사진을 쓰지 않는다. 같은 원점의 `tshirt.glb`만 반환한다.
+- Real 모드 준비는 위 "Real 모드 준비"와 같다(tools/outfit-3d `.venv` + Blender 5.0).
+
+### 사전 생성 (시연 전 1회)
+
+`data/clothes/images/<id>.jpg`(gitignore)를 둔 뒤 저장소 루트에서 실행한다.
+
+```powershell
+python integration/prebake_garments.py           # 없는 것만 생성
+python integration/prebake_garments.py --force   # 전체 재생성
+```
+
+결과는 `data/garments_glb/<id>.glb`(gitignore)이며 `/api/garment {catalog_id}`가 즉시 반환한다. 도구가 실패한 항목은 공용 폴백 모델을 복사하지 않고 `FAIL`로 표시한다.
+
+### 테스트
+
+```powershell
+python -m pip install pytest hypothesis
+python -m pytest integration/tests -q
+```
