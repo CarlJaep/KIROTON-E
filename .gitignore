@@ -1,0 +1,39 @@
+# FitMirror - 생성물 및 비공유 자산 (.kiro/는 공유 대상이라 제외하지 않는다)
+
+# 3D 생성 도구 산출물
+tools/outfit-3d/generated/
+tools/outfit-3d/.venv/
+tools/outfit-3d/.cache/
+tools/outfit-3d/__pycache__/
+
+# 생성 GLB와 상품 이미지 (팀 간 공유 드라이브 또는 LFS로 배포)
+data/clothes/images/
+data/garments_glb/
+
+# 임시 업로드 및 세션 파일
+backend/storage/tmp/
+
+# 모델 가중치
+*.onnx
+*.gguf
+*.task
+weights/
+
+# 환경 변수 및 비밀값
+.env
+.env.local
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Node / Frontend
+node_modules/
+frontend/dist/
+frontend/.vite/
+
+# OS / 에디터
+.DS_Store
+Thumbs.db
