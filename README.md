@@ -1,6 +1,13 @@
 # KIROTON-E
 어 예 알죠?
 
+
+## Outfit 3D Model
+
+[사진 기반 3D 인체·의류 생성 도구](tools/outfit-3d/README.md)
+
+[초기 GLB 모델](models/outfit-v1)도 함께 사용할 수 있다.
+
 ## FitMirror Spec
 
 전체 개발 방향과 각자 담당 작업은 `.kiro/specs/fitmirror/`의 Spec 문서에 있다. `.kiro/`는 Git으로 팀 전체가 공유하는 대상이며 gitignore하지 않는다.

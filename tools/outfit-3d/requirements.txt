@@ -1,0 +1,6 @@
+mediapipe==1.4.0
+numpy==2.5.5
+opencv-contrib-python==5.1.0.95
+Pillow==13.0.0
+trimesh==4.7.0
+networkx==3.6.1
