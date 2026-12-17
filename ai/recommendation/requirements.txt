@@ -1,0 +1,9 @@
+# AI Recommendation Baseline은 표준 라이브러리만으로 실행된다.
+# 테스트(Property-Based)용 선택 의존성:
+pytest>=8.0
+hypothesis>=6.0
+
+# Stage 2 (CLIP 임베딩) 적용 시 추가 (Baseline에는 불필요):
+# torch
+# open-clip-torch
+# pillow
