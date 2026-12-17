@@ -7,6 +7,7 @@ from pathlib import Path
 
 import numpy as np
 import trimesh
+from PIL import Image
 
 def gltf_json(path):
     with path.open("rb") as stream:
@@ -75,10 +76,20 @@ def verify(models, height):
         assert np.array_equal(one.faces,two.faces)
         assert np.allclose(one.vertices,two.vertices)
     _,shirt_key = shirt.graph["Tshirt"]
-    loops = boundary_components(shirt.geometry[shirt_key])
+    shirt_mesh = shirt.geometry[shirt_key]
+    loops = boundary_components(shirt_mesh)
     assert len(loops)==4, loops
+    texture = shirt_mesh.visual.material.baseColorTexture
+    assert texture is not None
+    median_rgb = np.median(np.asarray(texture.convert("RGB")), axis=(0, 1))
+    source_texture = models / "analysis" / "fabric.png"
+    if source_texture.is_file():
+        with Image.open(source_texture) as expected:
+            expected_rgb = np.median(np.asarray(expected.convert("RGB")), axis=(0, 1))
+        assert np.allclose(median_rgb, expected_rgb, atol=2), (median_rgb, expected_rgb)
     result={"glbs":files,"shirt_open_boundary_components":loops,
             "matching_coordinates_and_geometry":True,
+            "shirt_texture_median_srgb": median_rgb.tolist(),
             "body_height_m":float(body.extents[1])}
     (models/"glb-verification.json").write_text(json.dumps(result,indent=2),encoding="utf-8")
     return result

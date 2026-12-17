@@ -49,6 +49,136 @@ def adult_male_template(vertices, assets):
                 displacement[int(fields[0])] += np.array([float(v) for v in fields[1:]]) / 3
     return vertices + displacement
 
+def torso_section(vertices, edges, y, shoulder_x):
+    """Intersect the skin surface at an anatomical height, excluding the arms."""
+    starts, ends = vertices[edges[:, 0]], vertices[edges[:, 1]]
+    crossing = (starts[:, 1] < y) != (ends[:, 1] < y)
+    starts, ends = starts[crossing], ends[crossing]
+    points = starts + (ends - starts) * ((y - starts[:, 1]) / (ends[:, 1] - starts[:, 1]))[:, None]
+    points = points[np.abs(points[:, 0]) < shoulder_x * 1.20]
+    if len(points) < 8:
+        raise ValueError("Could not intersect the template torso")
+    return float(np.ptp(points[:, 0])), float(np.ptp(points[:, 2]))
+
+
+def deform_silhouette(vertices, faces, groups, profile, shoulder, hip, shoulder_factor):
+    sections = profile["silhouette_sections"]
+    body_faces = [face for face, group in zip(faces, groups) if group == "body"]
+    used = sorted({index for face in body_faces for index in face})
+    edges = np.array(sorted({tuple(sorted((a, b))) for face in body_faces
+                             for a, b in zip(face, face[1:] + face[:1])}))
+    floor, top = vertices[used, 1].min(), vertices[used, 1].max()
+    stature = top - floor
+    torso_height = shoulder[1] - hip[1]
+    anchors = []
+    measurements = {}
+    for name, section in sections.items():
+        if name not in ("chest", "waist", "abdomen", "hip"):
+            continue
+        observed_width = section.get("width_ratio")
+        if observed_width is None or not .10 <= observed_width <= .43:
+            continue
+        level = shoulder[1] - section["torso_position"] * torso_height
+        base_width, base_depth = torso_section(vertices, edges, level, shoulder[0])
+        # The photographs include clothing, so allow modest ease when
+        # estimating the underlying body from the visible silhouette.
+        target_width = observed_width * stature * .94
+        width = float(np.clip(target_width / base_width, .78, 1.85))
+        observed_depth = section.get("depth_ratio")
+        if observed_depth is not None and .08 <= observed_depth <= .40:
+            depth = float(np.clip(observed_depth * stature * .94 / base_depth, .78, 1.95))
+        else:
+            depth = 1 + .72 * (width - 1)
+        anchors.append((float(level), width, depth))
+        measurements[name] = {
+            "template_width_m": base_width / stature * profile["height_m"],
+            "template_depth_m": base_depth / stature * profile["height_m"],
+            "estimated_width_m": base_width * width / stature * profile["height_m"],
+            "estimated_depth_m": base_depth * depth / stature * profile["height_m"],
+            "depth_from_side_photo": observed_depth is not None,
+        }
+    if len(anchors) < 2:
+        return None
+    anchors.sort()
+    lower, upper = anchors[0], anchors[-1]
+    mid_width = max(anchor[1] for anchor in anchors)
+    mid_depth = max(anchor[2] for anchor in anchors)
+    shoulder_width = max(shoulder_factor, 1 + .65 * (upper[1] - 1))
+    neck_y = shoulder[1] + .95
+    thigh_level = lower[0] - 2.0
+    thigh_width = 1 + .30 * (mid_width - 1)
+    thigh_ratio = profile.get("silhouette_limb_ratios", {}).get("thigh_width_fraction")
+    if thigh_ratio is not None:
+        skin = vertices[used]
+        band = skin[(np.abs(skin[:, 1] - thigh_level) < .25) & (skin[:, 0] > 0)]
+        if len(band) > 6:
+            thigh_width = float(np.clip(thigh_ratio * stature * .90 / max(np.ptp(band[:, 0]), .01), .85, 1.35))
+    anchors.extend([
+        (floor, 1., 1.),
+        (-4.0, 1., 1.),
+        (thigh_level, thigh_width, 1 + .30 * (mid_depth - 1)),
+        (shoulder[1], shoulder_width, 1 + .55 * (upper[2] - 1)),
+        (neck_y, 1., 1.),
+        (top, 1., 1.),
+    ])
+    anchors.sort()
+    levels, widths, depths = np.array(anchors).T
+    y = vertices[:, 1]
+    width_factor = np.interp(y, levels, widths)
+    depth_factor = np.interp(y, levels, depths)
+    x = vertices[:, 0]
+    changed = vertices.copy()
+    # Shift the arm attachment with the enlarged torso, without stretching
+    # the entire arm and hand in proportion to the trunk.
+    torso_x = np.clip(x, -shoulder[0], shoulder[0])
+    knee = joint_center(vertices, faces, groups, "joint-l-knee")
+    leg_center = np.interp(y, [floor, knee[1], hip[1]], [knee[0], knee[0], hip[0]])
+    leg_blend = np.clip((hip[1] - y) / 1.6, 0., 1.)
+    local_x = torso_x * (1 - leg_blend) + (x - np.sign(x) * leg_center) * leg_blend
+    changed[:, 0] += local_x * (width_factor - 1)
+    arm_weight = np.clip((shoulder[0] + .85 - np.abs(x)) / .85, 0., 1.)
+    depth_weight = np.maximum(arm_weight, leg_blend)
+    changed[:, 2] = .12 + (vertices[:, 2] - .12) * (1 + (depth_factor - 1) * depth_weight)
+    limb_ratio = profile.get("silhouette_limb_ratios", {}).get("upper_arm_width_fraction")
+    if limb_ratio is not None:
+        for side in ("l", "r"):
+            start = joint_center(vertices, faces, groups, f"joint-{side}-shoulder")
+            end = joint_center(vertices, faces, groups, f"joint-{side}-elbow")
+            direction = end - start
+            along = ((vertices - start) @ direction) / np.dot(direction, direction)
+            radial = vertices - (start + along[:, None] * direction)
+            radius = np.linalg.norm(radial, axis=1)
+            normal = np.array([-direction[1], direction[0], 0.])
+            normal /= np.linalg.norm(normal)
+            band = (np.abs(along - .60) < .12) & (radius < 1.15)
+            if np.count_nonzero(band) < 6:
+                continue
+            base_width = np.ptp(radial[band] @ normal)
+            factor = np.clip(limb_ratio * stature * .90 / max(base_width, .01), .85, 1.55)
+            taper = np.sin(np.pi * np.clip(along / 1.4, 0., 1.)) ** 1.5
+            taper *= np.clip((1.25 - radius) / .30, 0., 1.)
+            changed += radial * ((factor - 1) * taper)[:, None]
+    head_ratios = profile.get("silhouette_head_ratios", {})
+    if head_ratios:
+        skin = vertices[used]
+        face_band = skin[(skin[:, 1] > top - 1.65) & (skin[:, 1] < top - .70)]
+        neck_band = skin[np.abs(skin[:, 1] - (neck_y + .38)) < .12]
+        if len(face_band) and len(neck_band):
+            head_width = np.clip(head_ratios.get("head_width_fraction", np.ptp(face_band[:, 0]) / stature)
+                                 * stature / np.ptp(face_band[:, 0]), .85, 1.35)
+            head_depth = np.clip(head_ratios.get("head_depth_fraction", np.ptp(face_band[:, 2]) / stature)
+                                 * stature / np.ptp(face_band[:, 2]), .85, 1.25)
+            neck_width = np.clip(head_ratios.get("neck_width_fraction", np.ptp(neck_band[:, 0]) / stature)
+                                 * stature / np.ptp(neck_band[:, 0]), .88, 1.30)
+            head_levels = [neck_y - .22, neck_y + .38, top - 1.65, top]
+            head_x = np.interp(y, head_levels, [1., neck_width, head_width, head_width])
+            head_z = np.interp(y, head_levels, [1., 1., head_depth, head_depth])
+            changed[:, 0] *= head_x
+            head_center = float((face_band[:, 2].min() + face_band[:, 2].max()) / 2)
+            changed[:, 2] = head_center + (changed[:, 2] - head_center) * head_z
+    return changed, float(shoulder_width), float(lower[1]), measurements
+
+
 def deform_body(vertices, faces, groups, profile):
     shoulder = joint_center(vertices, faces, groups, "joint-l-shoulder")
     hip = joint_center(vertices, faces, groups, "joint-l-upper-leg")
@@ -58,6 +188,10 @@ def deform_body(vertices, faces, groups, profile):
     ratios = profile.get("upper_body_ratios", {})
     shoulder_factor = np.clip(ratios.get("shoulder_to_torso", reference_shoulder) / reference_shoulder, .86, 1.20)
     hip_factor = np.clip(ratios.get("hip_to_torso", reference_hip) / reference_hip, .86, 1.16)
+    if profile.get("silhouette_sections"):
+        silhouette = deform_silhouette(vertices, faces, groups, profile, shoulder, hip, shoulder_factor)
+        if silhouette is not None:
+            return silhouette
     y = vertices[:, 1]
     width = np.interp(y, [-8.2, -3.5, hip[1], 2.7, shoulder[1], 6.6, 8.5],
                       [1, 1, hip_factor, (hip_factor + shoulder_factor) / 2,
@@ -67,7 +201,7 @@ def deform_body(vertices, faces, groups, profile):
     changed[:, 0] += np.clip(vertices[:, 0], -shoulder[0], shoulder[0]) * (width - 1)
     # Depth is inferred conservatively because only a front photograph is available.
     changed[:, 2] = 0.12 + (vertices[:, 2] - 0.12) * (1 + (width - 1) * .28)
-    return changed, float(shoulder_factor), float(hip_factor)
+    return changed, float(shoulder_factor), float(hip_factor), {}
 
 def bind_clothing(path, body, vertex_count):
     lines = path.read_text(encoding="utf-8").splitlines()
@@ -99,7 +233,7 @@ def bind_clothing(path, body, vertex_count):
     return np.array(result)
 
 def plane_perimeter(vertices, faces, y):
-    length = 0.0
+    adjacency = defaultdict(dict)
     for face in faces:
         for j in range(1, len(face) - 1):
             tri = vertices[[face[0], face[j], face[j+1]]]
@@ -107,9 +241,29 @@ def plane_perimeter(vertices, faces, y):
             for a, b in zip(tri, np.roll(tri, -1, axis=0)):
                 if (a[1] < y) != (b[1] < y):
                     points.append(a + (b-a) * ((y-a[1]) / (b[1]-a[1])))
-            if len(points) == 2 and abs((points[0][0]+points[1][0])/2) < 2.2:
-                length += np.linalg.norm(points[1]-points[0])
-    return length
+            if len(points) == 2:
+                a, b = (tuple(np.round(point, 6)) for point in points)
+                length = float(np.linalg.norm(points[1] - points[0]))
+                adjacency[a][b] = length
+                adjacency[b][a] = length
+    remaining = set(adjacency)
+    central_length = 0.
+    while remaining:
+        todo = [remaining.pop()]
+        component = []
+        while todo:
+            point = todo.pop()
+            component.append(point)
+            for neighbor in adjacency[point]:
+                if neighbor in remaining:
+                    remaining.remove(neighbor)
+                    todo.append(neighbor)
+        xs = [point[0] for point in component]
+        if min(xs) <= 0 <= max(xs):
+            central_length += sum(sum(adjacency[point].values()) for point in component) / 2
+    if central_length <= 0:
+        raise ValueError("Could not measure the shirt torso perimeter")
+    return central_length
 
 def fit_shirt(vertices, faces, image_profile, scale):
     desired_length = image_profile["shirt_length_m"]
@@ -117,7 +271,8 @@ def fit_shirt(vertices, faces, image_profile, scale):
     target_hem = 2 * desired_length * image_profile["hem_width_ratio"]
     y = vertices[:, 1].copy()
     hi, lo = y.max(), y.min()
-    chest_y = 4.08
+    chest_fraction = image_profile.get("chest_measurement_fraction", .5)
+    chest_y = hi - np.clip(chest_fraction, .46, .66) * (hi - lo)
     hem_y = lo + 0.38
     chest = scale * plane_perimeter(vertices, faces, chest_y)
     hem = scale * plane_perimeter(vertices, faces, hem_y)
@@ -145,6 +300,7 @@ def fit_shirt(vertices, faces, image_profile, scale):
         "target_flat_hem_width_m": target_hem / 2,
         "template_chest_perimeter_m": chest,
         "template_hem_perimeter_m": hem,
+        "visual_fit_enlarged_to_body": bool(target_chest < chest or target_hem < hem),
         "chest_radial_factor": float(chest_factor),
         "hem_radial_factor": float(hem_factor),
         "vertical_extension_m": float(extension * scale),
@@ -199,10 +355,9 @@ def shape_openings(fitted, faces, body, body_faces, body_groups, scale, image_pr
     if len(loops) != 4:
         raise ValueError(f"Expected a neck, a hem and two cuffs; got {len(loops)}")
     collar = max(loops,key=lambda ids:fitted[ids,1].mean())
-    # The flat-lay source has a round opening about 350 px across a 1419 px length.
-    desired_collar = .17 * shirt_length / .64
+    desired_collar = image_profile.get("collar_width_ratio", .17 / .64) * shirt_length
     current_collar = (fitted[collar,0].max()-fitted[collar,0].min())*scale
-    collar_factor = np.clip(desired_collar/current_collar,.73,1)
+    collar_factor = np.clip(desired_collar/current_collar,.78,1.15)
     for i,w in ring_weights(adj,collar,4).items():
         fitted[i,0] *= 1+w*(collar_factor-1)
         front = max(0.0,(fitted[i,2]-.12)/1.0)
@@ -216,9 +371,21 @@ def shape_openings(fitted, faces, body, body_faces, body_groups, scale, image_pr
         side = "l" if fitted[cuff,0].mean()>0 else "r"
         shoulder = joint_center(body,body_faces,body_groups,f"joint-{side}-shoulder")
         elbow = joint_center(body,body_faces,body_groups,f"joint-{side}-elbow")
-        direction = (elbow-shoulder)/np.linalg.norm(elbow-shoulder)
+        arm_length = np.linalg.norm(elbow - shoulder)
+        direction = (elbow - shoulder) / arm_length
+        extension = (.055 * sleeve_factor * shirt_length / .64) / scale
+        cuff_center = fitted[cuff].mean(axis=0)
+        cuff_profile = image_profile.get("sleeve_cuffs", {}).get("image_right" if side == "l" else "image_left")
+        if cuff_profile:
+            cuff_height = (cuff_profile["inner_point_fraction"][1] + cuff_profile["outer_point_fraction"][1]) / 2
+            projection = cuff_profile["projected_span_ratio"]
+            measured_length = shirt_length * math.hypot(projection, max(0., cuff_height - .12)) / scale
+            desired_end = min(arm_length * .95, measured_length)
+            current_end = float(np.dot(cuff_center - shoulder, direction))
+            extension = max(extension, desired_end - current_end)
+            extension = min(extension, max(.0, arm_length * 1.02 - current_end))
         for i,w in ring_weights(adj,cuff,5).items():
-            fitted[i] += direction * ((.055 * sleeve_factor * shirt_length / .64) / scale)*w
+            fitted[i] += direction * extension * w
     return fitted, len(loops)
 
 def to_blender(raw, scale, floor):
@@ -293,6 +460,49 @@ def resolve_clearance(garment, bvh, clearance=.004):
 
 def mesh_bvh(obj):
     return BVHTree.FromPolygons([v.co for v in obj.data.vertices], [list(p.vertices) for p in obj.data.polygons])
+
+
+def match_shirt_outline(garment, image_profile):
+    """Keep the lower torso's photographed width profile after binding."""
+    coords = np.array([vertex.co[:] for vertex in garment.data.vertices])
+    edges = np.array([edge.vertices[:] for edge in garment.data.edges])
+    lo, hi = coords[:, 2].min(), coords[:, 2].max()
+    starts, ends = coords[edges[:, 0]], coords[edges[:, 1]]
+
+    def width_at(fraction):
+        z = hi - fraction * (hi - lo)
+        crossing = (starts[:, 2] < z) != (ends[:, 2] < z)
+        a, b = starts[crossing], ends[crossing]
+        if len(a) < 2:
+            return None
+        xs = a[:, 0] + (b[:, 0] - a[:, 0]) * (z - a[:, 2]) / (b[:, 2] - a[:, 2])
+        return float(np.ptp(xs))
+
+    chest_fraction = image_profile.get("chest_measurement_fraction", .5)
+    chest_width = width_at(chest_fraction)
+    if not chest_width:
+        return {}
+    chest_pixels = image_profile["chest_width_ratio"] * image_profile["box_pixels"][3]
+    anchors = [(0., 1.), (chest_fraction, 1.)]
+    measured = {}
+    for key, pixels in image_profile["row_width_pixels"].items():
+        fraction = float(key)
+        if fraction <= chest_fraction + .02:
+            continue
+        current = width_at(fraction)
+        if not current:
+            continue
+        desired = chest_width * pixels / chest_pixels
+        factor = float(np.clip(desired / current, 1., 1.35))
+        anchors.append((fraction, factor))
+        measured[key] = {"projected_width_before_m": current, "outline_scale": factor}
+    anchors.sort()
+    fractions, factors = np.array(anchors).T
+    scale = np.interp((hi - coords[:, 2]) / (hi - lo), fractions, factors)
+    for vertex, factor in zip(garment.data.vertices, scale):
+        vertex.co.x *= factor
+    garment.data.update()
+    return measured
 
 def resolve_faces(garment, collider, clearance=.006):
     for _ in range(5):
@@ -386,7 +596,7 @@ def make_preview(output, height):
     camera.data.type = "ORTHO"
     camera.data.ortho_scale = 2.20 * height / 1.75
     scene.camera = camera
-    for angle, name in ((0, "front"), (35, "three-quarter"), (180, "back")):
+    for angle, name in ((0, "front"), (35, "three-quarter"), (90, "side"), (180, "back")):
         rad = math.radians(angle)
         camera.location = (3*math.sin(rad), -3*math.cos(rad), 1.12 * height / 1.75)
         target = Vector((0, 0, .89 * height / 1.75))
@@ -413,7 +623,7 @@ def main():
     body_uv = [f for f,g in zip(all_uv,groups) if g=="body"]
     used = sorted({i for f in body_faces for i in f})
     indices = {old:new for new,old in enumerate(used)}
-    shapes, shoulder_factor, hip_factor = deform_body(adult_male_template(raw, assets), all_faces, groups, profile)
+    shapes, shoulder_factor, hip_factor, measurements = deform_body(adult_male_template(raw, assets), all_faces, groups, profile)
     floor = shapes[used,1].min()
     scale = profile["height_m"] / (shapes[used,1].max()-floor)
     body = mesh_object("Body", to_blender(shapes[used],scale,floor),
@@ -425,7 +635,8 @@ def main():
     body["shoulder_scale_from_photo"] = shoulder_factor
     body["hip_scale_from_photo"] = hip_factor
     body["photo_source"] = profile["source_reference"]
-    body["reconstruction_scope"] = "Reference proportions; template head, depth, hands and lower body"
+    body["reconstruction_scope"] = ("Photo silhouette based proportions; neutral face and hands, approximate covered anatomy"
+                                  if measurements else "Reference proportions; template head, depth, hands and lower body")
     shirt_template, shirt_uv, shirt_faces, shirt_uvfaces, _ = read_obj(assets / "crude_male_shirt.obj")
     fitted = bind_clothing(assets / "elvs_crude_t-shirt_male.mhclo", shapes, len(shirt_template))
     fitted, fit = fit_shirt(fitted, shirt_faces, image_profile, scale)
@@ -447,6 +658,7 @@ def main():
     pants["source_template"] = "MargaretToigo CC0 wool pants"
     subdivide(shirt,2)
     subdivide(pants,1)
+    fit["projected_outline"] = match_shirt_outline(shirt, image_profile)
     collider = body_bvh(body)
     pants_corrections=resolve_clearance(pants,collider)
     pants["body_intersection_face_pairs"]=resolve_faces(pants,collider)
@@ -470,6 +682,8 @@ def main():
         "trousers_vertex_count":len(pants.data.vertices),
         "shoulder_factor":shoulder_factor, "hip_factor":hip_factor,
         "person_profile_applied":profile["source_reference"] != "standard template",
+        "body_silhouette_applied": bool(measurements),
+        "estimated_torso_sections": measurements,
         "shirt_fit":fit,
         "shirt_body_intersection_face_pairs":shirt["body_intersection_face_pairs"],
         "shirt_trousers_intersection_face_pairs":shirt["trousers_intersection_face_pairs"],
