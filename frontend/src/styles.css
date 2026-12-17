@@ -1,0 +1,54 @@
+﻿@import "tailwindcss";
+
+@theme {
+  --font-sans: "Pretendard Variable", Pretendard, system-ui, -apple-system, "Segoe UI", "Noto Sans KR", sans-serif;
+  --color-ink: #16161a;
+  --color-muted: #6b6b73;
+  --color-line: #e7e5e1;
+  --color-canvas: #faf9f7;
+  --color-panel: #ffffff;
+  --color-soft: #f2f0ec;
+  --color-accent: #3d4fd6;
+  --color-accent-dark: #2f3fb5;
+  --color-accent-soft: #eceefd;
+  --color-danger: #c0392b;
+}
+
+@layer base {
+  html { -webkit-font-smoothing: antialiased; }
+  body { @apply bg-canvas font-sans text-ink; }
+  :focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+}
+
+@layer components {
+  .btn-primary {
+    @apply inline-flex items-center justify-center gap-2 rounded-full bg-accent px-8 py-3.5 text-base font-semibold text-white shadow-sm transition
+      hover:bg-accent-dark hover:shadow-md active:scale-[0.98]
+      disabled:cursor-not-allowed disabled:bg-[#c9c9d1] disabled:shadow-none disabled:active:scale-100;
+  }
+  .btn-secondary {
+    @apply inline-flex items-center justify-center gap-2 rounded-full border border-line bg-white px-5 py-2.5 text-sm font-medium text-ink transition
+      hover:border-ink/40 hover:bg-soft disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .card {
+    @apply rounded-3xl border border-line bg-panel p-5 shadow-[0_1px_2px_rgba(0,0,0,0.04)] sm:p-6;
+  }
+  .section-title { @apply text-lg font-semibold tracking-tight; }
+  .chip {
+    @apply cursor-pointer select-none rounded-full border border-line bg-white px-4 py-2 text-sm text-ink transition hover:border-ink/40;
+  }
+  .chip[data-on="true"] { @apply border-accent bg-accent-soft font-semibold text-accent-dark; }
+  .badge { @apply inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold; }
+}
+
+@keyframes shimmer { 0% { background-position: -200% 0; } 100% { background-position: 200% 0; } }
+.skeleton {
+  background: linear-gradient(90deg, #efede9 25%, #f8f6f3 50%, #efede9 75%);
+  background-size: 200% 100%;
+  animation: shimmer 1.4s infinite linear;
+}
+@keyframes rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+.rise { animation: rise 0.35s ease both; }
+@media (prefers-reduced-motion: reduce) {
+  .skeleton, .rise { animation: none; }
+}
