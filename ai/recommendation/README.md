@@ -44,4 +44,18 @@ python -m pytest ai/recommendation/tests -q
 ## 단계
 
 - Stage 1 Baseline: 메타데이터 기반 (현재, 외부 모델 불필요).
-- Stage 2 CLIP 임베딩: `embedding` 필드와 `style_embedding`을 채우면 style 항이 Cosine Similarity로 자동 전환된다. 코드 변경 불필요.
+- Stage 2 CLIP 임베딩: 아래 스크립트로 `catalog.json`의 `embedding`을 채우고 호출 시 `preferences["style_embedding"]`을 넘기면 style 항이 Cosine Similarity로 자동 전환된다. 모듈 코드는 그대로다.
+
+```powershell
+# 1) 의류 임베딩 사전 계산 (CLIP 설치 필요, 가중치는 Git에 올리지 않음)
+pip install torch open-clip-torch pillow
+python ai/recommendation/embed_catalog.py          # catalog.json 갱신
+python ai/recommendation/embed_catalog.py --dry-run # 저장 없이 미리보기
+
+# 2) 런타임에 선호 스타일 텍스트를 임베딩해 전달
+#    from ai.recommendation.embed_catalog import encode_style_text
+#    prefs["style_embedding"] = encode_style_text("minimal navy tee")
+#    recommend_clothes(prefs, top_k=5)
+```
+
+CLIP 미설치 시 `embed_catalog.py`는 안내 후 종료하고, Baseline은 영향받지 않는다.
