@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FitMirror 3D Viewer (M4 reference)</title>
+  <style>
+    html, body { margin: 0; height: 100%; font-family: system-ui, sans-serif; background: #f2f2f4; }
+    #viewer { position: relative; width: 100%; height: 100%; }
+    #viewer canvas { display: block; }
+    .toolbar { position: absolute; top: 12px; left: 12px; display: flex; gap: 8px; flex-wrap: wrap; }
+    .toolbar button, .toolbar select { font: inherit; padding: 6px 12px; border: 1px solid #bbb;
+      border-radius: 6px; background: #fff; cursor: pointer; }
+    #status { position: absolute; left: 12px; bottom: 12px; padding: 6px 10px; border-radius: 6px;
+      background: rgba(255,255,255,.9); font-size: 14px; }
+    #status.error { background: #fde2e2; color: #8a1c1c; }
+  </style>
+  <script type="importmap">
+    { "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+    } }
+  </script>
+</head>
+<body>
+  <div id="viewer">
+    <div class="toolbar">
+      <button id="reset" type="button">기본 시점</button>
+      <button id="toggle" type="button">의류 숨기기</button>
+      <select id="garment" aria-label="의류 모델">
+        <option value="../../models/outfit-v1/tshirt.glb">기본 티셔츠 (outfit-v1)</option>
+        <option value="">의류 없음</option>
+      </select>
+      <button id="retry" type="button" hidden>다시 시도</button>
+    </div>
+    <div id="status" role="status">불러오는 중...</div>
+  </div>
+  <script type="module">
+    import { createFittingViewer } from './fitting-viewer.js';
+
+    // ?body=<url>&garment=<url> override the defaults (e.g. Backend /static URLs).
+    const params = new URLSearchParams(location.search);
+    const bodyUrl = params.get('body') ?? '../../models/outfit-v1/body.glb';
+    const select = document.getElementById('garment');
+    if (params.has('garment')) {
+      const option = new Option(params.get('garment'), params.get('garment'), true, true);
+      select.add(option, 0);
+    }
+
+    const status = document.getElementById('status');
+    const retry = document.getElementById('retry');
+    const toggle = document.getElementById('toggle');
+    const show = (text, isError = false) => {
+      status.textContent = text;
+      status.className = isError ? 'error' : '';
+      retry.hidden = !isError;
+    };
+
+    const viewer = createFittingViewer(document.getElementById('viewer'));
+    window.fittingViewer = viewer; // for manual checks in DevTools
+
+    async function load() {
+      show('불러오는 중...');
+      try {
+        const started = performance.now();
+        await viewer.load({ bodyUrl, garmentUrl: select.value || null });
+        show(`완료 (${Math.round(performance.now() - started)} ms)`);
+      } catch (error) {
+        console.error(error);
+        show(`모델을 불러오지 못했습니다: ${error.message ?? error}`, true);
+      }
+    }
+
+    document.getElementById('reset').addEventListener('click', () => viewer.resetView());
+    retry.addEventListener('click', load);
+    toggle.addEventListener('click', () => {
+      const visible = viewer.toggleGarment();
+      toggle.textContent = visible ? '의류 숨기기' : '의류 보이기';
+    });
+    select.addEventListener('change', async () => {
+      show('의류 교체 중...');
+      try {
+        await viewer.setGarment(select.value || null);  // body stays loaded
+        show('의류 교체 완료');
+      } catch (error) {
+        console.error(error);
+        show(`의류를 불러오지 못했습니다: ${error.message ?? error}`, true);
+      }
+    });
+    load();
+  </script>
+</body>
+</html>
