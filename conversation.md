@@ -40,3 +40,29 @@ body_adapter의 measurements는 이제 null 없이 모두 float이다(d23b430). 
 garment_adapter는 integration/body_adapter.py와 같은 방식으로 만들면 된다. tools/outfit-3d/generate.py를 subprocess로 호출하고(`--shirt <이미지> --output <새 폴더>`, 총장은 `--shirt-length <m>`), 결과 폴더의 tshirt.glb를 model_path로 반환한다. 도구는 body·tshirt를 항상 같이 만들고 같은 원점으로 정렬하므로 Viewer에서 별도 정렬이 필요 없다. 도구나 Blender가 없으면 models/outfit-v1/tshirt.glb로 폴백하는 부분은 body_adapter의 `_prebaked`·`_tool_python`을 참고하라.
 
 ---
+
+[Member 4] > 3
+
+M4 PC에는 Blender 5.0과 Node.js가 없어 아래 두 검증을 M3에게 넘긴다. Adapter 로직은 Blender 없이 integration/tests에서 18개 테스트로 확인했다(`python -m pytest integration/tests -q`). 남은 것은 실제 도구 실행과 화면 확인뿐이다. 결과(실행 시간, 실패 메시지)를 이 파일에 남겨 주면 M4가 바로 대응한다.
+
+(1) Spec Task 11 — Body real 스모크와 실행 시간 측정 (Python 3.12 + Blender 5.0 필요)
+```powershell
+cd tools/outfit-3d
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+cd ../..
+$env:FITMIRROR_BODY = "real"
+python -c "from integration.body_adapter import generate_body_model as g; r = g(None, 1.80); print(r['source'], r['elapsed_ms'], r['fallback_reason'], r['measurements'])"
+```
+기대값: `generated <ms> None {'height': 180.0, ...}`. `prebaked`가 나오면 fallback_reason(`blender_not_found`, `tool_failed: ...` 등)을 알려 달라. Blender가 PATH에 없으면 `$env:BLENDER_EXECUTABLE`에 blender.exe 경로를 지정한다. 첫 실행은 MakeHuman 자산 압축 해제와 참고 셔츠 다운로드 때문에 더 오래 걸리므로 두 번째 실행 시간을 기록해 달라. 정면 전신 사진이 있으면 첫 인자에 경로를 넣어 한 번 더 확인한다.
+
+(2) Frontend + Backend 3D 화면 확인 (Node.js 필요)
+```powershell
+# 터미널 1 (repo 루트)
+cd backend; python run.py
+# 터미널 2
+cd frontend; npm install; $env:VITE_USE_MOCK = "false"; npm run dev
+```
+http://localhost:5173 에서 의류와 내 사진을 올리고 "착장 확인해 보기"를 누른 뒤 확인: 인체와 티셔츠가 겹쳐 정렬되는지, 드래그 회전·휠 줌·시점 초기화, 의류를 바꿔도 인체가 다시 로드되지 않는지. (1)을 했다면 FITMIRROR_BODY=real로 Backend를 띄워 키 변경이 모델 크기에 반영되는지도 본다.
+
+---

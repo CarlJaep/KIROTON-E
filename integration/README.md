@@ -66,7 +66,7 @@ except BodyError as error:
 ```
 
 - 모드: `FITMIRROR_BODY=mock|real`(기본 mock). Real에서 도구·Blender가 없거나 실패하면 사전 생성 GLB로 폴백하고 `fallback_reason`을 채운다.
-- `BodyError` 코드: `height_out_of_range`(400), `invalid_image`(400), `no_person`(422, 어깨·골반이 안 보이는 사진 포함). `invalid_image`는 Backend 오류 코드 표(`CLIENT_ERROR_STATUS`)에 없어 현재 502로 처리되므로 M3가 400으로 추가해야 한다.
+- `BodyError` 코드: `height_out_of_range`(400), `invalid_image`(400), `no_person`(422, 어깨·골반이 안 보이는 사진 포함). Backend `CLIENT_ERROR_STATUS`에 모두 등록되어 있다(2e5f901).
 - `output_dir` 아래에 실행마다 새 하위 폴더가 생긴다. 폴더 안 `analysis/`에 사진 마스크·랜드마크가 저장되므로 Backend가 `/api/reset` 때 함께 지운다. 원본 사진 삭제도 Backend 담당이다.
 - 도구 출력(stdout/stderr)은 Adapter가 캡처하고 로그에 남기지 않는다.
 
@@ -80,9 +80,19 @@ py -3.12 -m venv .venv
 
 Blender 5.0이 PATH 또는 `C:\Program Files\Blender Foundation\Blender 5.0\`에 있어야 한다(또는 `BLENDER_EXECUTABLE`). 다른 Python을 쓰려면 `OUTFIT3D_PYTHON`을 지정한다. 제한 시간은 `FITMIRROR_BODY_TIMEOUT`(초, 기본 600).
 
+## 테스트
+
+Blender·MediaPipe 없이 실행된다. 도구 subprocess를 가짜로 바꿔 생성·폴백·사용자 오류 분기를 모두 확인한다. 저장소 루트에서:
+
+```powershell
+python -m pytest integration/tests -q
+```
+
+Blender가 설치된 PC에서 실제 생성을 확인하는 절차(Spec Task 11 스모크, 실행 시간 측정)는 `conversation.md`의 M4 → M3 메시지에 있다.
+
 ## 지원하지 않는 기능
 
-- 어깨너비·가슴둘레·상체 길이의 실측값: 도구가 비율만 계산하므로 키 × 표준 비율(0.25, 0.54, 0.30)로 추정한다. 사진 체형은 반영되지 않는다. 화면에는 "추정치"로 표시해야 한다(`measurements_estimated: true`). Backend `BodyResponse`는 이 플래그를 아직 전달하지 않으므로 필요하면 M3가 필드를 추가한다.
+- 어깨너비·가슴둘레·상체 길이의 실측값: 도구가 비율만 계산하므로 키 × 표준 비율(0.25, 0.54, 0.30)로 추정한다. 사진 체형은 반영되지 않는다. 화면에 표시할 때는 "추정치"로 표기해야 한다(`measurements_estimated: true`). Backend `BodyResponse`는 이 플래그를 아직 전달하지 않는다. 현재 Frontend는 키만 표시한다.
 - 여러 사람 검출(`multiple_persons`): 도구가 한 명만 검출하도록 설정되어 있어 구분할 수 없다.
 - 인체만 단독 생성: 도구가 항상 티셔츠도 함께 만든다. 셔츠 이미지가 없으면 도구의 공개 참고 셔츠 사진을 사용한다.
 - 리깅, 실시간 천 시뮬레이션, 반팔 티셔츠 외 의류.
