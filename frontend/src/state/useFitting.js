@@ -97,6 +97,7 @@ export function useFitting() {
             previewUrl,
             measurements: body.measurements,
             source: body.source,
+            fallbackReason: body.fallbackReason,
             sizeSource: gm.sizeSource,
             isMock: body.isMock || gm.isMock,
             garmentName: g.name,

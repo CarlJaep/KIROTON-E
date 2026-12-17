@@ -3,7 +3,9 @@
 import { request } from './http'
 import { getClientId, resolveUrl } from '../config'
 
-const previewOf = (d) => d?.preview_url || d?.result_image_url || d?.image_url || null
+// 주의: Backend 의 garment.preview_url 은 상품 이미지이지 2D 착장 결과가 아니다.
+// 2D 결과는 Backend 가 result_image_url 을 줄 때만 사용한다.
+const previewOf = (d) => d?.result_image_url || null
 
 export const realApi = {
   async health() {
@@ -31,6 +33,7 @@ export const realApi = {
       modelUrl: resolveUrl(d.model_url),
       measurements: d.measurements || null,
       source: d.source,
+      fallbackReason: d.fallback_reason || null,
       elapsedMs: d.elapsed_ms,
       isMock: !!d.is_mock,
     }
@@ -40,10 +43,11 @@ export const realApi = {
   async getGarment(garment, { signal } = {}) {
     let d
     if (garment.kind === 'catalog') {
-      d = await request('/api/garment', { method: 'POST', json: { catalog_id: garment.id }, signal })
+      d = await request('/api/garment', { method: 'POST', json: { catalog_id: garment.id, client_id: getClientId() }, signal })
     } else {
       const form = new FormData()
       form.append('image', garment.file)
+      form.append('client_id', getClientId())
       d = await request('/api/garment', { method: 'POST', form, signal })
     }
     return {

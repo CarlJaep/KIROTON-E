@@ -1,6 +1,7 @@
 ﻿import { useEffect, useRef, useState } from 'react'
 import { ACCEPT_ATTR } from '../constants'
 import { validateImage } from '../state/useFitting'
+import { SafeImg } from './common'
 
 // 클릭 / Drag & Drop 이미지 입력. 미리보기, 교체, 삭제, 형식 오류 안내를 담당한다.
 export default function ImageDropzone({ id, label, hint, preview, caption, onFile, onClear, icon }) {
@@ -36,7 +37,7 @@ export default function ImageDropzone({ id, label, hint, preview, caption, onFil
       >
         {preview ? (
           <>
-            <img src={preview} alt={`${label} 미리보기`} className="h-full w-full object-contain" draggable={false} />
+            <SafeImg src={preview} alt={`${label} 미리보기`} label={caption || label} className="h-full w-full object-contain" />
             <div className="absolute inset-x-0 bottom-0 flex items-center justify-between gap-2 bg-gradient-to-t from-black/55 to-transparent p-3 text-white opacity-100 transition sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
               <span className="truncate text-xs">{caption || '클릭하거나 새 이미지를 놓아 교체'}</span>
               <span className="flex shrink-0 gap-2">

@@ -1,4 +1,5 @@
 ﻿import ImageDropzone from './ImageDropzone'
+import { SafeImg } from './common'
 
 function CatalogPicker({ clothes, selectedId, onSelect }) {
   return (
@@ -19,7 +20,7 @@ function CatalogPicker({ clothes, selectedId, onSelect }) {
                 onClick={() => onSelect(c)}
                 className={`h-14 w-14 overflow-hidden rounded-xl border-2 bg-soft transition hover:scale-105 ${selectedId === c.id ? 'border-accent' : 'border-transparent'}`}
               >
-                <img src={c.image_url} alt="" className="h-full w-full object-cover" />
+                <SafeImg src={c.image_url} alt={c.name} label={c.name} className="h-full w-full object-cover" />
               </button>
             </li>
           ))}

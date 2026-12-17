@@ -9,6 +9,14 @@ const STEP_LABEL = {
   garment: '의류 모델을 불러오는 중',
 }
 
+// Backend 가 주는 폴백 사유 코드(body_adapter) → 사용자 표시 문구
+const FALLBACK_LABEL = {
+  tool_python_missing: '3D 생성 도구 환경 없음',
+  blender_not_found: 'Blender 없음',
+  tool_timeout: '생성 시간 초과',
+  tool_failed: '생성 도구 실패',
+}
+
 function Initial() {
   return (
     <div className="grid h-full place-items-center p-8 text-center">
@@ -87,7 +95,7 @@ export default function FittingResultSection({ fit, onRetry }) {
           {result.garmentName && <div className="flex gap-1.5"><dt>의류</dt><dd className="font-medium text-ink">{result.garmentName}</dd></div>}
           {result.measurements?.height && <div className="flex gap-1.5"><dt>키</dt><dd className="font-medium text-ink">{result.measurements.height}cm</dd></div>}
           {result.sizeSource && <div className="flex gap-1.5"><dt>사이즈</dt><dd className="font-medium text-ink">{result.sizeSource === 'chart' ? '실측 반영' : '기본값'}</dd></div>}
-          {result.source === 'prebaked' && <div className="flex gap-1.5"><dt>인체 모델</dt><dd className="font-medium text-ink">사전 생성 모델</dd></div>}
+          {result.source === 'prebaked' && <div className="flex gap-1.5"><dt>인체 모델</dt><dd className="font-medium text-ink">사전 생성 모델{result.fallbackReason && <span className="ml-1 font-normal text-muted">({FALLBACK_LABEL[result.fallbackReason] || result.fallbackReason})</span>}</dd></div>}
         </dl>
       )}
     </section>
