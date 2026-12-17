@@ -1,7 +1,7 @@
 ﻿// 실제 Backend 호출. 응답 필드(snake_case)를 UI 에서 쓰는 camelCase 로 변환한다.
 // 계약: .kiro/specs/fitmirror/design.md > Backend API
 import { request } from './http'
-import { resolveUrl } from '../config'
+import { getClientId, resolveUrl } from '../config'
 
 const previewOf = (d) => d?.preview_url || d?.result_image_url || d?.image_url || null
 
@@ -23,6 +23,7 @@ export const realApi = {
   // 인체 모델 생성. photo 는 File, height 는 cm(선택).
   async createBody({ photo, height }, { signal } = {}) {
     const form = new FormData()
+    form.append('client_id', getClientId())
     if (photo) form.append('photo', photo)
     if (height) form.append('height', String(Number(height) / 100)) // API: 미터
     const d = await request('/api/body', { method: 'POST', form, signal })
@@ -51,6 +52,11 @@ export const realApi = {
       previewUrl: resolveUrl(previewOf(d)),
       isMock: !!d.is_mock,
     }
+  },
+
+  // 서버에 남은 이 사용자의 인체 모델 임시 파일 삭제 (Req 11.4)
+  async reset() {
+    return request('/api/reset', { method: 'POST', json: { client_id: getClientId() } })
   },
 
   async recommend(preferences, { signal } = {}) {

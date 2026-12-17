@@ -17,8 +17,10 @@ export default function App() {
   const [rec, setRec] = useState({ status: 'idle', items: [], isMock: false, error: null })
   const recBusy = useRef(false)
   const resultRef = useRef(null)
+  const [health, setHealth] = useState(null) // null=확인 중, false=연결 실패, 객체=정상
 
   useEffect(() => {
+    api.health().then(setHealth).catch(() => setHealth(false))
     api.getClothes('short_sleeve_tee')
       .then((items) => setClothes({ status: 'success', items }))
       .catch(() => setClothes({ status: 'error', items: [] }))
@@ -60,7 +62,18 @@ export default function App() {
             <span className="text-xl font-bold tracking-tight">Fit<span className="text-accent">Mirror</span></span>
             <span className="hidden text-sm text-muted sm:inline">입어보고 고르는 3D 가상 착장</span>
           </div>
-          {USE_MOCK && <span className="badge bg-amber-100 text-amber-800">Mock API 사용 중</span>}
+          <div className="flex items-center gap-2">
+            {USE_MOCK && <span className="badge bg-amber-100 text-amber-800">Mock API 사용 중</span>}
+            {!USE_MOCK && health === false && <span className="badge bg-red-100 text-danger">Backend 연결 실패</span>}
+            {!USE_MOCK && health && (
+              <span className="badge bg-emerald-100 text-emerald-800" title={Object.entries(health.providers).map(([k, v]) => `${k}: ${v}`).join(' · ')}>
+                Backend 연결됨
+              </span>
+            )}
+            <button type="button" className="btn-secondary !px-4 !py-1.5 text-xs" onClick={() => { fitting.resetAll(); setRec({ status: 'idle', items: [], isMock: false, error: null }) }}>
+              초기화
+            </button>
+          </div>
         </div>
       </header>
 
@@ -73,7 +86,7 @@ export default function App() {
         <div ref={resultRef} className="scroll-mt-20">
           <FittingResultSection fit={fitting.fit} onRetry={run} />
         </div>
-        <PreferenceForm prefs={prefs} setPrefs={setPrefs} onSubmit={requestRecommend} loading={rec.status === 'loading'} missing={missing} />
+        <PreferenceForm prefs={prefs} setPrefs={setPrefs} onSubmit={requestRecommend} loading={rec.status === 'loading'} missing={missing} height={fitting.height} setHeight={fitting.setHeight} />
         <RecommendationSection rec={rec} selectedId={selectedId} busy={loading} onApply={apply} onRetry={requestRecommend} />
       </main>
 

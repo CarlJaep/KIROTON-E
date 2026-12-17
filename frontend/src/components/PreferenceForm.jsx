@@ -27,7 +27,7 @@ function ChipGroup({ legend, required, options, value, onChange, swatch }) {
   )
 }
 
-export default function PreferenceForm({ prefs, setPrefs, onSubmit, loading, missing }) {
+export default function PreferenceForm({ prefs, setPrefs, onSubmit, loading, missing, height, setHeight }) {
   const set = (k) => (v) => setPrefs((p) => ({ ...p, [k]: v }))
   return (
     <form
@@ -44,6 +44,19 @@ export default function PreferenceForm({ prefs, setPrefs, onSubmit, loading, mis
         <ChipGroup legend="선호 스타일" required options={STYLE_OPTIONS} value={prefs.style} onChange={set('style')} />
         <ChipGroup legend="선호 핏" options={FIT_OPTIONS} value={prefs.fit} onChange={set('fit')} />
         <ChipGroup legend="착용 목적" options={OCCASION_OPTIONS} value={prefs.occasion} onChange={set('occasion')} />
+        <div>
+          <label htmlFor="pref-height" className="mb-2 block text-sm font-medium">
+            키<span className="ml-1.5 text-xs font-normal text-muted">선택 · 사이즈 적합도와 3D 크기 보정에 사용</span>
+          </label>
+          <div className="flex items-center gap-1.5">
+            <input
+              id="pref-height" type="number" inputMode="numeric" min="145" max="205" placeholder="175"
+              value={height} onChange={(e) => setHeight(e.target.value)}
+              className="w-28 rounded-xl border border-line bg-white px-3 py-2 text-right outline-none focus:border-accent"
+            />
+            <span className="text-sm text-muted">cm</span>
+          </div>
+        </div>
       </div>
 
       {missing.length > 0 && (

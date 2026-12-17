@@ -1,4 +1,4 @@
-﻿import { COLOR_OPTIONS, FIT_OPTIONS, OCCASION_OPTIONS, STYLE_OPTIONS, labelOf } from '../constants'
+﻿import { CATEGORY_OPTIONS, COLOR_OPTIONS, FIT_OPTIONS, OCCASION_OPTIONS, STYLE_OPTIONS, labelOf } from '../constants'
 import { ErrorBox, MockBadge } from './common'
 
 function Card({ item, selected, disabled, onApply }) {
@@ -12,7 +12,7 @@ function Card({ item, selected, disabled, onApply }) {
       <div className="flex flex-1 flex-col p-4">
         <h3 className="font-semibold leading-snug">{item.name}</h3>
         <p className="mt-1 text-xs text-muted">
-          {[labelOf(COLOR_OPTIONS, item.color), labelOf(STYLE_OPTIONS, item.style), labelOf(FIT_OPTIONS, item.fit)].filter(Boolean).join(' · ')}
+          {[labelOf(CATEGORY_OPTIONS, item.category), labelOf(COLOR_OPTIONS, item.color), labelOf(STYLE_OPTIONS, item.style), labelOf(FIT_OPTIONS, item.fit)].filter(Boolean).join(' · ')}
         </p>
         <div className="mt-3" aria-label={`추천 점수 ${item.match_score}`}>
           <div className="h-1.5 overflow-hidden rounded-full bg-soft">

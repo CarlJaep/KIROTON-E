@@ -43,6 +43,11 @@ export const mockApi = {
     }
   },
 
+  async reset() {
+    await wait(100)
+    return { deleted: true }
+  },
+
   async recommend(preferences, { signal } = {}) {
     await wait(900, signal)
     return { items: mockRecommend(preferences), isMock: true }

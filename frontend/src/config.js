@@ -10,3 +10,13 @@ export function resolveUrl(url) {
   if (url.startsWith('/mock/')) return url
   return `${API_BASE}${url.startsWith('/') ? '' : '/'}${url}`
 }
+
+// /api/reset 과 임시 파일 구분에 쓰는 익명 세션 ID. 탭을 닫으면 사라진다.
+export function getClientId() {
+  let id = sessionStorage.getItem('fitmirror_client_id')
+  if (!id) {
+    id = crypto.randomUUID()
+    sessionStorage.setItem('fitmirror_client_id', id)
+  }
+  return id
+}

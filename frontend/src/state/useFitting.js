@@ -120,13 +120,21 @@ export function useFitting() {
     [photo, run, setCatalogGarment],
   )
 
-  const resetFit = useCallback(() => setFit(IDLE), [])
+  // 입력·결과를 모두 비우고 서버의 임시 모델도 삭제한다. 서버 오류는 UI 초기화를 막지 않는다.
+  const resetAll = useCallback(() => {
+    setPhoto(null)
+    clearGarment()
+    setHeight('')
+    setFit(IDLE)
+    bodyCache.current = null
+    api.reset().catch(() => {})
+  }, [setPhoto, clearGarment])
 
   return {
     photo, setPhoto,
     garment, setUploadGarment, setCatalogGarment, clearGarment,
     height, setHeight,
-    fit, run, resetFit, applyRecommended,
+    fit, run, resetAll, applyRecommended,
     heightValid: height === '' || (Number(height) >= 145 && Number(height) <= 205),
     canRun:
       !!photo && !!garment && fit.status !== 'loading' &&
