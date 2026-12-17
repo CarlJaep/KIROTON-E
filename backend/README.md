@@ -31,7 +31,8 @@ If `real` is set but the module cannot be imported, that module falls back to th
 | `integration.garment_adapter.generate_garment_model` | `(clothing_image_path: str, size_chart: dict \| None) -> dict` with `model_path, size_source, elapsed_ms, is_mock` |
 | `ai.recommendation.recommend_clothes` | `(preferences: dict, top_k: int = 5) -> list[dict]` with `id, name, category, image_path, rank, match_score, component_scores, reasons` |
 
-Errors: raise any exception with `.code` and `.message`. These codes become 4xx: `height_out_of_range`, `no_person`, `multiple_persons`, `unsupported_category`, `size_out_of_range` (422), `insufficient_input` (400). Anything else becomes 502 `module_error` (details are never sent to the client).
+Errors: raise any exception with `.code` and `.message`. These codes become 4xx: `height_out_of_range`, `no_person`, `multiple_persons`, `unsupported_category`, `size_out_of_range` (422), `insufficient_input`, `invalid_image` (400). Anything else becomes 502 `module_error` (details are never sent to the client).
+If the body function accepts an `output_dir` keyword (M4 adapter does), the backend passes `FITMIRROR_TMP_DIR/{client_id}/gen` and deletes it after the model is copied, so photo-derived masks and landmarks never persist.
 A returned `model_path` must be an existing `.glb`; the backend copies it into `FITMIRROR_TMP_DIR/{client_id}/models/` and serves it.
 
 ## Error format (all errors)
@@ -67,8 +68,9 @@ Fields: `photo` (optional file; omit for the standard avatar), `height` (optiona
 ```json
 {"model_url":"/static/mock/body.glb",
  "measurements":{"height":175.0,"shoulder_width":43.8,"chest":96.3,"torso_length":62.1},
- "source":"prebaked","elapsed_ms":5,"is_mock":true,"client_id":"9f3c..."}
+ "source":"prebaked","elapsed_ms":5,"is_mock":true,"client_id":"9f3c...","fallback_reason":null}
 ```
+`measurements` values other than `height` can be `null` (the 3D tool only measures height). `fallback_reason` is a code only (e.g. `tool_python_missing`, `blender_not_found`, `tool_timeout`, `tool_failed`); details are dropped because they may contain tool output.
 The photo is deleted when processing ends, on success and on failure. `client_id` is generated when not sent; pass it back to `/api/reset`.
 
 ### POST /api/garment

@@ -41,11 +41,11 @@ class Clothing(BaseModel):
 
 
 class Measurements(BaseModel):
-    """cm"""
+    """cm. Fields the 3D tool cannot measure are null."""
     height: float
-    shoulder_width: float
-    chest: float
-    torso_length: float
+    shoulder_width: Optional[float] = None
+    chest: Optional[float] = None
+    torso_length: Optional[float] = None
 
 
 class BodyResponse(BaseModel):
@@ -55,6 +55,7 @@ class BodyResponse(BaseModel):
     elapsed_ms: int
     is_mock: bool
     client_id: str
+    fallback_reason: Optional[str] = None  # reason code only, e.g. "blender_not_found"
 
 
 class GarmentRequest(BaseModel):

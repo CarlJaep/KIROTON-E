@@ -114,3 +114,43 @@ def test_real_module_returns_missing_file(real_mode, monkeypatch):
     with TestClient(app, raise_server_exceptions=False) as c:
         r = c.post("/api/body")
         assert r.status_code == 502 and r.json()["code"] == "module_error"
+
+
+def test_body_adapter_contract_m4(real_mode, monkeypatch):
+    """M4 adapter style: kw-only output_dir, null measurements, fallback_reason with details."""
+    seen = {}
+
+    def m4(person_image_path=None, height_m=None, *, output_dir=None, shirt_image_path=None, mode=None):
+        run = Path(output_dir) / "body-abc"
+        (run / "analysis").mkdir(parents=True)
+        (run / "analysis" / "landmarks.json").write_text("{}")
+        seen["run"] = run
+        glb = run / "body.glb"
+        glb.write_bytes(b"glTFm4")
+        return {"model_path": str(glb), "measurements": {"height": 175.0, "shoulder_width": None,
+                "chest": None, "torso_length": None}, "source": "prebaked", "elapsed_ms": 7,
+                "is_mock": False, "fallback_reason": "tool_failed: C:\\secret\\photo.jpg"}
+
+    monkeypatch.setitem(registry.FUNCS, "body", m4)
+    with TestClient(app) as c:
+        r = c.post("/api/body", files={"photo": ("p.png", png(), "image/png")}, data={"client_id": "u2"})
+        j = r.json()
+        assert r.status_code == 200 and j["measurements"]["shoulder_width"] is None
+        assert j["fallback_reason"] == "tool_failed" and "secret" not in r.text
+        assert c.get(j["model_url"]).content == b"glTFm4"
+        assert not seen["run"].exists()  # intermediate files deleted
+
+
+def test_body_adapter_invalid_image_is_400(real_mode, monkeypatch):
+    class BodyError(Exception):
+        code, message, status = "invalid_image", "이미지 파일을 읽을 수 없습니다.", 400
+
+    def m4(p=None, h=None, *, output_dir=None):
+        (Path(output_dir) / "x").mkdir(parents=True)
+        raise BodyError()
+
+    monkeypatch.setitem(registry.FUNCS, "body", m4)
+    with TestClient(app) as c:
+        r = c.post("/api/body", files={"photo": ("p.png", png(), "image/png")}, data={"client_id": "u3"})
+        assert r.status_code == 400 and r.json()["code"] == "invalid_image"
+        assert not (config.TMP_DIR / "u3" / "gen").exists()

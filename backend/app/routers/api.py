@@ -1,5 +1,7 @@
+import inspect
 import json
 import logging
+import shutil
 import time
 from pathlib import Path
 from typing import Optional
@@ -26,6 +28,19 @@ def _is_mock(name: str) -> bool:
 
 def _call(name: str, *args):
     return registry.FUNCS[name](*args)
+
+
+def _call_body(photo_path: str | None, height: float | None, gen_dir: Path):
+    """Passes output_dir (M4 adapter) so intermediate files stay inside the client's temp dir."""
+    fn = registry.FUNCS["body"]
+    if "output_dir" in inspect.signature(fn).parameters:
+        return fn(photo_path, height, output_dir=str(gen_dir))
+    return fn(photo_path, height)
+
+
+def _reason_code(reason: str | None) -> str | None:
+    """Keeps only the code before ':'; details may contain tool output."""
+    return reason.split(":", 1)[0].strip()[:64] if reason else None
 
 
 def _publish(model_path: str | None, client_id: str, kind: str) -> str:
@@ -61,26 +76,31 @@ async def body(photo: Optional[UploadFile] = File(None), height: Optional[float]
     lo, hi = config.HEIGHT_RANGE_M
     if height is not None and not (lo <= height <= hi):
         raise ApiError(422, "height_out_of_range", f"키는 {lo}~{hi}m 범위여야 합니다.")
-    with storage.uploads_scope() as paths:  # photo deleted on success AND failure (Req 11.3)
-        photo_path = None
-        if photo is not None and photo.filename:
-            photo_path = await storage.save_upload(photo, "photo", cid)
-            paths.append(photo_path)
-        t0 = time.monotonic()
-        try:
-            r = await run_in_threadpool(_call, "body", str(photo_path) if photo_path else None, height)
-        except Exception as e:
-            raise from_module_exception(e)
+    gen_dir = storage.client_dir(cid) / "gen"
     try:
-        url = _publish(r.get("model_path"), cid, "body")
-        return {"model_url": url, "measurements": r["measurements"], "source": r.get("source", "generated"),
-                "elapsed_ms": int(r.get("elapsed_ms") or (time.monotonic() - t0) * 1000),
-                "is_mock": bool(r.get("is_mock", _is_mock("body"))) or _is_mock("body"), "client_id": cid}
-    except ApiError:
-        raise
-    except (KeyError, TypeError, AttributeError):
-        raise ApiError(502, "module_error", "인체 모델 결과 형식이 올바르지 않습니다.")
-
+        with storage.uploads_scope() as paths:  # photo deleted on success AND failure (Req 11.3)
+            photo_path = None
+            if photo is not None and photo.filename:
+                photo_path = await storage.save_upload(photo, "photo", cid)
+                paths.append(photo_path)
+            t0 = time.monotonic()
+            try:
+                r = await run_in_threadpool(_call_body, str(photo_path) if photo_path else None, height, gen_dir)
+            except Exception as e:
+                raise from_module_exception(e)
+        try:
+            url = _publish(r.get("model_path"), cid, "body")
+            return {"model_url": url, "measurements": r["measurements"], "source": r.get("source", "generated"),
+                    "elapsed_ms": int(r.get("elapsed_ms") or (time.monotonic() - t0) * 1000),
+                    "is_mock": bool(r.get("is_mock", _is_mock("body"))) or _is_mock("body"), "client_id": cid,
+                    "fallback_reason": _reason_code(r.get("fallback_reason"))}
+        except ApiError:
+            raise
+        except (KeyError, TypeError, AttributeError):
+            raise ApiError(502, "module_error", "인체 모델 결과 형식이 올바르지 않습니다.")
+    finally:
+        # masks/landmarks derived from the photo must not outlive the request
+        shutil.rmtree(gen_dir, ignore_errors=True)
 
 def _parse_size_chart(raw: Optional[str]) -> Optional[dict]:
     if not raw:

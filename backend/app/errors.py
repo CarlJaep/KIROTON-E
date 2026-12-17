@@ -22,6 +22,7 @@ CLIENT_ERROR_STATUS = {
     "unsupported_category": 422,
     "size_out_of_range": 422,
     "insufficient_input": 400,
+    "invalid_image": 400,  # raised by the 3D body adapter
 }
 
 
